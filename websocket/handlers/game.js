@@ -5,12 +5,11 @@ const hintSettings = require('../../services/hintSettings');
 const { VALID_GRID_SIZES } = require('../state/roomState');
 
 function handleCardClick(io, socket, throttleCardClick, processCardFlip) {
-    socket.on('cardClick', (cardIndex) => {
+    socket.on('cardClick', async (cardIndex) => {
         const session = socket.request.session;
         const MAX_CARD_INDEX = VALID_GRID_SIZES[VALID_GRID_SIZES.length - 1] ** 2 - 1;
         if (typeof cardIndex !== 'number' || !Number.isInteger(cardIndex) || cardIndex < 0 || cardIndex > MAX_CARD_INDEX) return;
-        const now = Date.now();
-        if (!throttleCardClick(session.userId, now)) return;
+        if (!(await throttleCardClick(session.userId))) return;
         const roomId = Array.from(socket.rooms).find(r => r.startsWith('room_') || r.startsWith('botRoom_'));
         if (!roomId) return;
         processCardFlip(io, roomId, session.userId, cardIndex);
@@ -18,12 +17,12 @@ function handleCardClick(io, socket, throttleCardClick, processCardFlip) {
 }
 
 function handleUseHint(io, socket) {
-    socket.on('useHint', (data) => {
+    socket.on('useHint', async (data) => {
         if (!data || typeof data !== 'object') return;
         const session = socket.request.session;
         const userId = session?.userId;
         if (!userId) return;
-        if (!wsRateLimit(userId, 'useHint', 5)) return;
+        if (!(await wsRateLimit(userId, 'useHint', 5))) return;
 
         const hintType = data.type;
         const cfg = hintSettings.get();

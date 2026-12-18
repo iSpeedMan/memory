@@ -2,11 +2,13 @@
 const express = require('express');
 const db      = require('../db');
 const shop    = require('../services/shopService');
+const { getLang } = require('../middleware/auth');
+const i18n = require('../public/js/i18n.js');
 
 const router = express.Router();
 
 function isAuth(req, res, next) {
-    if (!req.session || !req.session.userId) return res.status(401).json({ error: 'Unauthorized' });
+    if (!req.session || !req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
     next();
 }
 

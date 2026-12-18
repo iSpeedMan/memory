@@ -1,12 +1,11 @@
 const { saveMessage, getHistory, markRead, deleteMessage } = require('../../services/dmService');
 const { areFriends: checkFriends } = require('../../services/friendsService');
 const { wsRateLimit } = require('../../middleware/wsRateLimit');
+const { hit } = require('../../utils/rateStore');
 const { emitToUser } = require('../state/connections');
 const { getPlayerGameCosmetics } = require('../../services/shopService');
 
-const dmCooldowns = new Map();
 const DM_RATE_MS = 1000;
-const MAX_DM_COOLDOWNS = 5000;
 
 function getCosmetics(userId) {
     return new Promise(resolve => {
@@ -15,20 +14,15 @@ function getCosmetics(userId) {
 }
 
 function setupDmHandlers(socket, session) {
-    socket.on('sendDm', (data) => {
+    socket.on('sendDm', async (data) => {
         if (!data || typeof data !== 'object') return;
         const content = (data.content || '').toString().trim().substring(0, 500);
         const receiverId = parseInt(data.receiverId, 10);
         if (!content || !receiverId || isNaN(receiverId) || receiverId === session.userId) return;
-        const now = Date.now();
-        if (now - (dmCooldowns.get(session.userId) || 0) < DM_RATE_MS) {
-            socket.emit('dmError', { error: 'dm_too_fast' }); return;
+        if (!(await hit('dm', String(session.userId), DM_RATE_MS, 1))) {
+            socket.emit('dmError', { error: 'dm_too_fast' });
+            return;
         }
-        if (dmCooldowns.size > MAX_DM_COOLDOWNS) {
-            const oldestKey = dmCooldowns.keys().next().value;
-            dmCooldowns.delete(oldestKey);
-        }
-        dmCooldowns.set(session.userId, now);
         checkFriends(session.userId, receiverId, (ok) => {
             if (!ok) return;
             saveMessage(session.userId, receiverId, content, async (result) => {
@@ -49,8 +43,8 @@ function setupDmHandlers(socket, session) {
         });
     });
 
-    socket.on('getDmHistory', (data) => {
-        if (!wsRateLimit(session.userId, 'getDmHistory', 3, 10000)) return;
+    socket.on('getDmHistory', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'getDmHistory', 3, 10000))) return;
         if (!data || typeof data !== 'object') return;
         const friendId = parseInt(data.friendId, 10);
         if (!friendId || isNaN(friendId)) return;
@@ -70,16 +64,16 @@ function setupDmHandlers(socket, session) {
         });
     });
 
-    socket.on('markDmRead', (data) => {
-        if (!wsRateLimit(session.userId, 'markDmRead', 10)) return;
+    socket.on('markDmRead', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'markDmRead', 10))) return;
         if (!data || typeof data !== 'object') return;
         const friendId = parseInt(data.friendId, 10);
         if (!friendId || isNaN(friendId)) return;
         markRead(session.userId, friendId, () => {});
     });
 
-    socket.on('deleteDm', (data) => {
-        if (!wsRateLimit(session.userId, 'deleteDm', 5, 10000)) return;
+    socket.on('deleteDm', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'deleteDm', 5, 10000))) return;
         if (!data || !data.msgId) return;
         const msgId = parseInt(data.msgId, 10);
         if (isNaN(msgId)) return;

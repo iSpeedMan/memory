@@ -9,6 +9,8 @@ const db = require('./db');
 const redis = require('./services/redis');
 const { csrfMiddleware, getToken } = require('./middleware/csrf');
 const { apiLimiter } = require('./middleware/rateLimit');
+const { getLang } = require('./middleware/auth');
+const i18n = require('./public/js/i18n.js');
 const logger = require('./utils/logger');
 
 const crypto = require('crypto');
@@ -28,7 +30,11 @@ app.use(helmet({
         directives: {
             defaultSrc:     ["'self'"],
             scriptSrc:      ["'self'"],
-            styleSrc:       ["'self'", "'unsafe-inline'"],
+            // <style>-элементы и внешние таблицы — только 'self'.
+            // Инлайновые style="..."-атрибуты (динамические цвета игроков,
+            // превью магазина) регулируются отдельно через style-src-attr.
+            styleSrc:       ["'self'"],
+            styleSrcAttr:   ["'self'", "'unsafe-inline'"],
             imgSrc:         ["'self'", "data:", "blob:"],
             connectSrc:     ["'self'"],
             mediaSrc:       ["'self'"],
@@ -171,25 +177,58 @@ const friendsRoutes       = require('./routes/friends');
 const announcementsRoutes = require('./routes/announcements');
 const shopRoutes          = require('./routes/shop');
 const dailyRewardRoutes   = require('./routes/dailyReward');
+const questsRoutes        = require('./routes/quests');
 
 const swaggerUi   = require('swagger-ui-express');
 const swaggerSpec = require('./docs/swagger');
+const { isPrivateIp } = require('./utils/helpers');
 
-function swaggerIpGuard(req, res, next) {
-    const allowed = conf.swagger.allowedIps;
-    if (conf.isProduction && !allowed.length) return res.status(404).json({ error: 'Not found' });
-    if (!allowed.length) return next();
-    const raw = req.ip || req.socket?.remoteAddress || '';
-    const ip  = raw.replace(/^::ffff:/, '');
-    if (allowed.includes('*') || allowed.includes(ip)) return next();
-    return res.status(403).json({ error: 'Forbidden' });
+// Приводит req.ip (учитывая trust proxy и IPv4-mapped IPv6) к обычному виду
+function normalizeIp(raw) {
+    return String(raw || '').replace(/^::ffff:/, '').trim();
 }
 
-app.use('/api/docs', swaggerIpGuard, swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+/**
+ * IP-охрана Swagger:
+ *  - если SWAGGER_ALLOWED_IPS задан явно — работает список ('*' = всем);
+ *  - если НЕ задан (по умолчанию) — доступ только с «серых» (приватных) IP:
+ *    loopback, RFC1918, link-local.
+ */
+function swaggerIpGuard(req, res, next) {
+    const allowed = conf.swagger.allowedIps;
+    const ip = normalizeIp(req.ip || req.socket?.remoteAddress || '');
+    if (!conf.swagger.configured) {
+        return isPrivateIp(ip) ? next() : res.status(403).json({ error: i18n.t('access_denied', getLang(req)) });
+    }
+    if (!allowed.length) {
+        if (conf.isProduction) return res.status(404).json({ error: i18n.t('not_found', getLang(req)) });
+        return next();
+    }
+    if (allowed.includes('*') || allowed.includes(ip)) return next();
+    return res.status(403).json({ error: i18n.t('access_denied', getLang(req)) });
+}
+
+/**
+ * Требует авторизованного администратора: Swagger описывает внутреннее
+ * устройство API, публичный доступ к нему не нужен.
+ */
+function swaggerAdminGuard(req, res, next) {
+    if (!req.session || !req.session.userId) {
+        return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
+    }
+    db.get('SELECT is_admin FROM users WHERE id = ?', [req.session.userId], (err, row) => {
+        if (err || !row || row.is_admin !== 1) {
+            return res.status(403).json({ error: i18n.t('no_rights', getLang(req)) });
+        }
+        next();
+    });
+}
+
+app.use('/api/docs', swaggerIpGuard, swaggerAdminGuard, swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
     customSiteTitle: 'Metro Memory API Docs',
     swaggerOptions: { persistAuthorization: true },
 }));
-app.get('/api/docs.json', swaggerIpGuard, (_req, res) => res.json(swaggerSpec));
+app.get('/api/docs.json', swaggerIpGuard, swaggerAdminGuard, (_req, res) => res.json(swaggerSpec));
 
 app.use('/api', authRoutes);
 app.use('/api/shop', shopRoutes);
@@ -200,12 +239,17 @@ app.use('/api/user', userProfileRoutes);
 app.use('/api/friends', friendsRoutes);
 app.use('/api/announcements', announcementsRoutes);
 app.use('/api/daily-reward', dailyRewardRoutes);
+app.use('/api/quests', questsRoutes);
 
 app.use((err, req, res, next) => {
     const status = err.status || err.statusCode || 500;
     logger.error({ err, reqId: req.id, method: req.method, url: req.url }, 'Unhandled request error');
     if (res.headersSent) return next(err);
-    res.status(status).json({ error: status < 500 ? err.message : 'Internal server error' });
+    // 5xx — локализованное общее сообщение (не утекаем внутренности);
+    // 4xx — err.message, это намеренные клиентские ошибки (multer и т.п.).
+    res.status(status).json({
+        error: status < 500 ? err.message : i18n.t('server_error', getLang(req))
+    });
 });
 
 module.exports = { app, sessionMiddleware };

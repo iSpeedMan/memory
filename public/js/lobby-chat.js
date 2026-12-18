@@ -98,7 +98,7 @@ function setupChatEditInPlace(msgEl, socket) {
     msgEl.dataset.editing = '1';
     const origHtml = textEl.innerHTML;
     const origText = textEl.textContent.trim().replace(/[\u00a0]?\(edited\)$/, '').replace(/[\u00a0]?\(ред\.\)$/, '').trim();
-    textEl.innerHTML = `<input class="chat-edit-input" value="${window.escHtml(origText)}" maxlength="100"><span class="chat-edit-actions"><button class="chat-edit-save" title="Save">✓</button><button class="chat-edit-cancel" title="Cancel">✕</button></span>`;
+    textEl.innerHTML = `<input class="chat-edit-input" value="${window.escHtml(origText)}" maxlength="100"><span class="chat-edit-actions"><button class="chat-edit-save" title="${window.escHtml(window.t('btn_save'))}">✓</button><button class="chat-edit-cancel" title="${window.escHtml(window.t('btn_cancel'))}">✕</button></span>`;
     const input = textEl.querySelector('.chat-edit-input');
     if (input) { input.focus(); input.select(); }
 
@@ -363,6 +363,58 @@ async function fetchDailyStatus() {
 
 window.refreshDailyStatus = fetchDailyStatus;
 
+// ── Ежедневные квесты ──────────────────────────────────────────────────────────
+
+let _questsStatus = null;
+
+async function fetchQuests() {
+    if (!window.currentUserId) return;
+    try {
+        const r = await fetch('/api/quests');
+        if (!r.ok) return;
+        const data = await r.json();
+        _questsStatus = (data && data.quests) || null;
+    } catch (_) { return; }
+    _updateBadge();
+    _renderServerInfoContent();
+}
+
+function _questsHtml(quests) {
+    if (!quests || !quests.length) return '';
+    const lang = window.currentLang === 'ru' ? 'ru' : 'en';
+    const esc = window.escHtml;
+    return `<div class="quests-card">
+        <div class="daily-reward-header">
+            <span class="daily-reward-icon">🎯</span>
+            <span class="daily-reward-title">${window.t('quest_title')}</span>
+        </div>
+        <div class="quest-list">
+            ${quests.map(q => {
+                const name = esc(q['name_' + lang] || q.name_en || q.key);
+                const desc = esc(q['desc_' + lang] || q.desc_en || '');
+                const pct = q.goal > 0 ? Math.min(100, Math.round((q.progress / q.goal) * 100)) : 0;
+                let right;
+                if (q.claimed) {
+                    right = `<span class="quest-done">✅</span>`;
+                } else if (q.done) {
+                    right = `<button type="button" class="metro-btn accent-green quest-claim-btn" data-key="${esc(q.key)}">+${q.reward} MC</button>`;
+                } else {
+                    right = `<span class="quest-progress text-dim">${q.progress}/${q.goal}</span>`;
+                }
+                return `<div class="quest-item${q.claimed ? ' quest-claimed' : ''}">
+                    <span class="quest-icon">${q.icon || '🎯'}</span>
+                    <div class="quest-main">
+                        <div class="quest-name">${name}</div>
+                        <div class="quest-desc">${desc}</div>
+                        <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
+                    </div>
+                    <div class="quest-right">${right}</div>
+                </div>`;
+            }).join('')}
+        </div>
+    </div>`;
+}
+
 function _dailyCardHtml(s) {
     if (!s) return '';
     if (s.available) {
@@ -395,10 +447,14 @@ function _dailyCardHtml(s) {
 function _updateBadge() {
     if (!_infoBadge) return;
     const dailyAvailable = _dailyStatus && _dailyStatus.available;
+    const questClaimable = Array.isArray(_questsStatus) && _questsStatus.some(q => q.done && !q.claimed);
     const announceUnread = _hasUnreadAnnouncements();
 
     if (dailyAvailable) {
         _infoBadge.textContent = '+' + _dailyStatus.todayReward;
+        _infoBadge.classList.remove('hidden');
+    } else if (questClaimable) {
+        _infoBadge.textContent = '🎯';
         _infoBadge.classList.remove('hidden');
     } else if (announceUnread) {
         _infoBadge.textContent = '';
@@ -418,7 +474,7 @@ function _hasUnreadAnnouncements() {
 
 function _renderServerInfoContent() {
     if (!_serverInfoContent) return;
-    let html = _dailyCardHtml(_dailyStatus);
+    let html = _dailyCardHtml(_dailyStatus) + _questsHtml(_questsStatus);
 
     const items = _currentAnnouncements;
     if (items.length) {
@@ -436,11 +492,33 @@ function _renderServerInfoContent() {
                 <div class="announce-date text-dim"><small>${date}</small></div>
             </div>`;
         }).join('');
-    } else if (!_dailyStatus) {
+    } else if (!_dailyStatus && !_questsStatus) {
         html += `<span class="text-dim">${window.t('info_empty') || 'No announcements'}</span>`;
     }
 
     _serverInfoContent.innerHTML = html;
+
+    // Забрать награду за выполненный квест
+    _serverInfoContent.querySelectorAll('.quest-claim-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            btn.textContent = '...';
+            try {
+                const r = await fetch('/api/quests/claim', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: btn.dataset.key })
+                });
+                const data = await r.json();
+                if (data && data.ok) {
+                    if (typeof window.showToast === 'function') {
+                        window.showToast(`🎯 +${data.reward} MC!`);
+                    }
+                }
+            } catch (_) {}
+            await fetchQuests();
+        });
+    });
 
     const claimBtn = document.getElementById('dailyClaimBtn');
     if (claimBtn) {
@@ -452,7 +530,7 @@ function _renderServerInfoContent() {
                 const data = await r.json();
                 if (data.ok) {
                     if (typeof window.showToast === 'function') {
-                        window.showToast(`☀️ +${data.coins} MC! Стрик: ${data.streak} дн.`);
+                        window.showToast(`☀️ ${window.t('daily_claim_toast').replace('{0}', data.coins).replace('{1}', data.streak)}`);
                     }
                     _dailyStatus = { available: false, streak: data.streak, tomorrowReward: data.tomorrowReward, nextStreak: data.streak };
                     _updateBadge();
@@ -483,8 +561,9 @@ function openServerInfoModal() {
     _updateBadge();
     _claimAnnouncementRewards(_currentAnnouncements);
 
-    // Обновляем статус ежедневной награды при открытии
+    // Обновляем статус ежедневной награды и квесты при открытии
     fetchDailyStatus();
+    fetchQuests();
 }
 
 if (_infoBtn) _infoBtn.addEventListener('click', openServerInfoModal);
@@ -541,5 +620,6 @@ fetch('/api/admin/announcements/public')
     })
     .catch(() => {});
 
-// Загружаем статус ежедневной награды при старте
+// Загружаем статус ежедневной награды и квесты при старте
 fetchDailyStatus();
+fetchQuests();

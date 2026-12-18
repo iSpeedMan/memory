@@ -1,0 +1,4 @@
+# /etc/conf.d/memory — настройки OpenRC-сервиса Metro Memory
+
+# Лимит открытых файлов: MAX_CONNECTIONS=10000 + сокеты Redis/MySQL требуют запаса
+rc_ulimit="-n 16384"

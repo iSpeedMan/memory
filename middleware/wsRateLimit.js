@@ -1,27 +1,15 @@
-const wsRateBuckets = new Map();
+// Rate limiting для WebSocket-событий.
+// Счётчики хранятся в Redis (общие для всех инстансов приложения),
+// при недоступности Redis — in-memory fallback (см. utils/rateStore.js).
+const { hit, clearRateStoreTimer } = require('../utils/rateStore');
 
-function wsRateLimit(userId, event, max, windowMs = 1000) {
-    const key = `${userId}:${event}`;
-    const now = Date.now();
-    const bucket = wsRateBuckets.get(key);
-    if (!bucket || now - bucket.windowStart >= windowMs) {
-        wsRateBuckets.set(key, { count: 1, windowStart: now });
-        return true;
-    }
-    if (bucket.count >= max) return false;
-    bucket.count++;
-    return true;
+async function wsRateLimit(userId, event, max, windowMs = 1000) {
+    if (!userId) return false;
+    return hit('wsrl', `${userId}:${event}`, windowMs, max);
 }
 
-const _cleanupTimer = setInterval(() => {
-    const now = Date.now();
-    for (const [key, bucket] of wsRateBuckets) {
-        if (now - bucket.windowStart > 120000) wsRateBuckets.delete(key);
-    }
-}, 60000);
-
 function clearWsRateLimitTimer() {
-    clearInterval(_cleanupTimer);
+    clearRateStoreTimer();
 }
 
 module.exports = { wsRateLimit, clearWsRateLimitTimer };

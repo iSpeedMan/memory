@@ -31,7 +31,9 @@ function csrfMiddleware(req, res, next) {
     const headerToken = req.headers[CSRF_HEADER];
 
     if (!sessionToken || !headerToken || sessionToken !== headerToken) {
-        return res.status(403).json({ error: 'Invalid CSRF token' });
+        const { getLang } = require('./auth');
+        const i18n = require('../public/js/i18n.js');
+        return res.status(403).json({ error: i18n.t('csrf_invalid', getLang(req)) });
     }
     next();
 }

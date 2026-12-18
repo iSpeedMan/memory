@@ -1,0 +1,41 @@
+#!/sbin/openrc-run
+# OpenRC-сервис для Metro Memory (Alpine Linux).
+# Установка: cp scripts/memory.initd /etc/init.d/memory && chmod +x /etc/init.d/memory
+# Настройки: cp scripts/memory.confd /etc/conf.d/memory
+# Запуск:    rc-service memory start && rc-update add memory default
+#
+# Логи уходят в syslog (busybox syslogd):
+#   stdout приложения -> local1.info -> /var/log/memory.log
+#   stderr приложения -> local2.err  -> /var/log/memory-error.log
+# Ротация — встроенная у syslogd: /etc/conf.d/syslog -> SYSLOGD_OPTS="-s 10240 -b 7"
+#   (файл ротируется при 10 МБ, хранится 7 предыдущих: memory.log.0 ... memory.log.6)
+
+description="Metro Memory — multiplayer memory game server (Node.js)"
+
+supervisor=supervise-daemon
+command="/usr/bin/node"
+command_args="server.js"
+command_user="memory"
+directory="/var/www/memory"
+pidfile="/run/${RC_SVCNAME}-supervise.pid"
+
+# stdout -> syslog (метка metro-memory)
+output_logger="/usr/bin/logger -t metro-memory -p local1.info"
+# stderr -> syslog (метка metro-memory)
+error_logger="/usr/bin/logger -t metro-memory -p local2.err"
+
+# Важно: если задать вместе с logger ещё и output_log/error_log, то
+# supervise-daemon запишет вывод только в файл, а logger проигнорирует.
+# Файловый вывод и syslog не совмещаются — выбран syslog.
+
+depend() {
+    need localmount
+    after net
+    use redis mariadb nginx syslog
+}
+
+start_pre() {
+    # supervise-daemon наследует лимиты этого шелла (страховка к rc_ulimit)
+    ulimit -n 16384 2>/dev/null || true
+    return 0
+}

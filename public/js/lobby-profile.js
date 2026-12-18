@@ -78,6 +78,12 @@ async function loadProfileStats() {
         const data = await res.json();
         const pvp = data.pvp || { total: 0, wins: 0, draws: 0, losses: 0 };
         const winRate = pvp.total > 0 ? Math.round((pvp.wins / pvp.total) * 100) : 0;
+        const bestCombo = data.bestCombo || 0;
+        const favCat = data.favoriteCategory;
+        const favCatKey = data.favoriteCategoryKey;
+        const favCatText = favCat ? (window.categoryName ? window.categoryName(favCatKey, favCat) : favCat) : null;
+        const hasGeneral = bestCombo > 0 || !!favCat;
+        const categories = Array.isArray(data.categories) ? data.categories : [];
         container.innerHTML = `
             <h3 class="metro-subtitle mb-s">${window.t('stat_pvp_title')}</h3>
             <div class="metro-stats-grid pvp-stats-grid">
@@ -95,6 +101,26 @@ async function loadProfileStats() {
                         return `<div class="metro-list-item">
                             <span>${diffLabel}</span>
                             <span>${b.wins}/${b.total} <span class="text-accent">(${botWr}%)</span></span>
+                        </div>`;
+                    }).join('')}
+                </div>
+            ` : ''}
+            ${hasGeneral ? `
+                <h3 class="metro-subtitle mb-s">${window.t('stat_general_title')}</h3>
+                <div class="metro-stats-grid pvp-stats-grid">
+                    <div class="stat-tile"><div class="stat-count">${bestCombo}</div><div class="stat-cat">${window.t('stat_best_combo')}</div></div>
+                    <div class="stat-tile"><div class="stat-count stat-count-sm">${favCatText ? window.escHtml(favCatText) : '—'}</div><div class="stat-cat">${window.t('stat_fav_category')}</div></div>
+                </div>
+            ` : ''}
+            ${categories.length > 0 ? `
+                <h3 class="metro-subtitle mb-s">${window.t('stat_cat_title')}</h3>
+                <div class="metro-list">
+                    ${categories.map(c => {
+                        const wr = c.total > 0 ? Math.round((c.wins / c.total) * 100) : 0;
+                        const label = window.categoryName ? window.categoryName(c.category_key, c.category) : c.category;
+                        return `<div class="metro-list-item">
+                            <span>${window.escHtml(label)}</span>
+                            <span>${c.wins}/${c.total} <span class="text-accent">(${wr}%)</span></span>
                         </div>`;
                     }).join('')}
                 </div>
@@ -204,7 +230,8 @@ if (profileTrigger) {
                         const cardDisplay = isImage
                             ? `<img src="${window.escHtml(cardValue)}" class="stat-card-img" alt="">`
                             : window.escHtml(cardValue);
-                        return `<div class="stat-tile"><div class="stat-emoji">${cardDisplay}</div><div class="stat-cat">${window.escHtml(stat.category)}</div><div class="stat-count">${window.escHtml(String(stat.max_matches))}</div></div>`;
+                        const catLabel = window.categoryName ? window.categoryName(stat.category, stat.category) : stat.category;
+                        return `<div class="stat-tile"><div class="stat-emoji">${cardDisplay}</div><div class="stat-cat">${window.escHtml(catLabel)}</div><div class="stat-count">${window.escHtml(String(stat.max_matches))}</div></div>`;
                     }).join('');
                 } else {
                     statsContainer.innerHTML = `<span class="text-dim">${window.t('empty_leader')}</span>`;
@@ -240,7 +267,7 @@ if (document.getElementById('saveProfileBtn')) document.getElementById('saveProf
             if (document.getElementById('currentUserAvatar')) document.getElementById('currentUserAvatar').textContent = window.currentUserAvatar;
             localStorage.setItem('appTheme', themeVal);
             localStorage.setItem('appLang', langVal);
-            window.applySettings(themeVal, langVal);
+            window.applySettings(themeVal, langVal, true);
             setChatDisabledUI(chatDisabledEl ? chatDisabledEl.checked : false);
         } else {
             alert(data.error || window.t('saving_error'));

@@ -27,36 +27,12 @@ const REJOIN_TIMEOUT = 10 * 60 * 1000;
 const JOIN_COOLDOWN_MS = 2000;
 const SPECTATE_COOLDOWN_MS = 3000;
 const CREATE_ROOM_COOLDOWN_MS = 10000;
-const MAX_COOLDOWN_MAP_SIZE = 5000;
 
 const rejoinableRooms = new Map();
-const createRoomCooldowns = new Map();
-const joinRoomCooldowns = new Map();
-const spectateRoomCooldowns = new Map();
 const botRoomCreating = new Set();
-
-function pruneCooldownMap(map, maxSize) {
-    if (map.size < maxSize) return;
-    const toDelete = Math.floor(maxSize * 0.2);
-    let deleted = 0;
-    for (const key of map.keys()) {
-        if (deleted >= toDelete) break;
-        map.delete(key);
-        deleted++;
-    }
-}
 
 const cooldownCleanupInterval = setInterval(() => {
     const now = Date.now();
-    for (const [k, ts] of createRoomCooldowns) {
-        if (now - ts > CREATE_ROOM_COOLDOWN_MS * 6) createRoomCooldowns.delete(k);
-    }
-    for (const [k, ts] of joinRoomCooldowns) {
-        if (now - ts > JOIN_COOLDOWN_MS * 30) joinRoomCooldowns.delete(k);
-    }
-    for (const [k, ts] of spectateRoomCooldowns) {
-        if (now - ts > SPECTATE_COOLDOWN_MS * 20) spectateRoomCooldowns.delete(k);
-    }
     for (const [k, info] of rejoinableRooms) {
         if (now - (info.addedAt || 0) > REJOIN_TIMEOUT * 2) {
             if (info.timer) clearTimeout(info.timer);
@@ -165,10 +141,8 @@ module.exports = {
     UNICODE_POOL, VALID_GRID_SIZES, VALID_DIFFICULTIES,
     MAX_ROOM_ID_LEN, MAX_ROOMS, REJOIN_TIMEOUT,
     JOIN_COOLDOWN_MS, SPECTATE_COOLDOWN_MS, CREATE_ROOM_COOLDOWN_MS,
-    MAX_COOLDOWN_MAP_SIZE,
-    rejoinableRooms, createRoomCooldowns, joinRoomCooldowns,
-    spectateRoomCooldowns, botRoomCreating,
-    pruneCooldownMap, clearCooldownCleanup,
+    rejoinableRooms, botRoomCreating,
+    clearCooldownCleanup,
     shuffleArray, generateDeck, pickUnicodeEmojis,
     generateRoomId, validateCategory, getCategoryEmojis, getPlayerStats,
     isUserInAnyRoom, clearRejoinTimer, getRejoinInfo, closeRoom,

@@ -12,12 +12,12 @@ const {
 } = require('../state/roomState');
 
 function handleRejoinRoom(io, socket) {
-    socket.on('rejoinRoom', (roomId) => {
+    socket.on('rejoinRoom', async (roomId) => {
         if (typeof roomId !== 'string' || roomId.length > MAX_ROOM_ID_LEN) return;
         const session = socket.request.session;
         const userId = session?.userId;
         if (!userId) return;
-        if (!wsRateLimit(userId, 'rejoinRoom', 3, 30000)) return;
+        if (!(await wsRateLimit(userId, 'rejoinRoom', 3, 30000))) return;
         const info = getRejoinInfo(userId);
         if (!info || info.roomId !== roomId) return;
         const room = getRoom(roomId);
@@ -42,12 +42,12 @@ function handleRejoinRoom(io, socket) {
 }
 
 function handleLeaveRejoinableRoom(io, socket) {
-    socket.on('leaveRejoinableRoom', (roomId) => {
+    socket.on('leaveRejoinableRoom', async (roomId) => {
         if (typeof roomId !== 'string' || roomId.length > MAX_ROOM_ID_LEN) return;
         const session = socket.request.session;
         const userId = session?.userId;
         if (!userId) return;
-        if (!wsRateLimit(userId, 'leaveRejoinableRoom', 3, 30000)) return;
+        if (!(await wsRateLimit(userId, 'leaveRejoinableRoom', 3, 30000))) return;
         const info = getRejoinInfo(userId);
         if (!info || info.roomId !== roomId) return;
         clearRejoinTimer(userId);

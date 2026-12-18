@@ -217,7 +217,7 @@ function setupChatHandlers(io, socket, session) {
     }
 
     async function onGetChatHistory(payload) {
-        if (!wsRateLimit(session.userId, 'getChatHistory', 5, 10000)) return;
+        if (!(await wsRateLimit(session.userId, 'getChatHistory', 5, 10000))) return;
         let targetRoom = getSocketRoom(socket);
         if (payload && typeof payload.room === 'string') {
             const requested = payload.room;
@@ -227,8 +227,8 @@ function setupChatHandlers(io, socket, session) {
         socket.emit('chatHistory', { room: targetRoom, messages });
     }
 
-    function onDeleteChatMessage(payload) {
-        if (!wsRateLimit(session.userId, 'deleteChatMessage', 5, 10000)) return;
+    async function onDeleteChatMessage(payload) {
+        if (!(await wsRateLimit(session.userId, 'deleteChatMessage', 5, 10000))) return;
         if (!payload || typeof payload.msgId !== 'string') return;
         const { msgId } = payload;
         const targetRoom = getSocketRoom(socket);
@@ -244,8 +244,8 @@ function setupChatHandlers(io, socket, session) {
         });
     }
 
-    function onEditChatMessage(payload) {
-        if (!wsRateLimit(session.userId, 'editChatMessage', 10, 10000)) return;
+    async function onEditChatMessage(payload) {
+        if (!(await wsRateLimit(session.userId, 'editChatMessage', 10, 10000))) return;
         if (!payload || typeof payload.msgId !== 'string' || typeof payload.newText !== 'string') return;
         const { msgId } = payload;
         const newText = payload.newText.trim().substring(0, CHAT_MAX_LEN);

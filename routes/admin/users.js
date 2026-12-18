@@ -66,7 +66,14 @@ router.put('/users/:id', isAdmin, async (req, res) => {
     }
     query += ' WHERE id = ?';
     params.push(id);
-    db.run(query, params, (err) => { cache.invalidate('admin:users', 'admin:stats'); res.json(err ? { error: i18n.t('login_busy_or_database_error', lang) } : { success: true }); });
+    db.run(query, params, (err) => {
+        if (!err) {
+            // Лидерборд хранит user_id — синхронизируем отображаемое имя
+            db.run('UPDATE leaderboard SET username = ? WHERE user_id = ?', [username, id], () => {});
+            cache.invalidate('admin:users', 'admin:stats');
+        }
+        res.json(err ? { error: i18n.t('login_busy_or_database_error', lang) } : { success: true });
+    });
 });
 
 router.delete('/users/:id', isAdmin, async (req, res) => {
@@ -84,7 +91,7 @@ router.delete('/users/:id', isAdmin, async (req, res) => {
 
         try {
             const result = await db.transaction(async (tx) => {
-                await tx.run('DELETE FROM leaderboard WHERE username = ?', [user.username]);
+                await tx.run('DELETE FROM leaderboard WHERE user_id = ? OR username = ?', [id, user.username]);
                 await tx.run('DELETE FROM user_card_stats WHERE user_id = ?', [id]);
                 await tx.run('DELETE FROM game_history WHERE player1_id = ? OR player2_id = ?', [id, id]);
                 await tx.run('DELETE FROM user_achievements WHERE user_id = ?', [id]);

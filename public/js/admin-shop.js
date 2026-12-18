@@ -291,9 +291,9 @@ function _ashUpdateColorHelper() {
         const c2 = _ashSafeHex(pd.preview_bg2, '');
         const symRow = cat === 'card_skin' ? `
             <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
-                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">Символ</label>
+                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_symbol')}</label>
                 <input type="text" id="ashSymbol" value="${_ashEsc(pd.card_symbol || '?')}" class="metro-input" style="width:56px;font-size:18px;text-align:center" maxlength="2" placeholder="?">
-                <span style="font-size:10px;color:var(--metro-text-dim)">emoji на рубашке</span>
+                <span style="font-size:10px;color:var(--metro-text-dim)">${_ashT('admin_shop_symbol_hint')}</span>
             </div>` : '';
         fields.innerHTML = `
             <div style="display:flex;gap:8px;align-items:center">
@@ -304,7 +304,7 @@ function _ashUpdateColorHelper() {
             <div style="display:flex;gap:8px;align-items:center">
                 <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_color2_lbl')}</label>
                 <input type="color" id="ashC2" value="${_safeHex(c2||c1,'#000000')}" style="width:36px;height:26px;border:none;padding:0;cursor:pointer;border-radius:3px">
-                <input type="text"  id="ashC2T" value="${c2}" class="metro-input" style="width:90px;font-size:11px" placeholder="(нет градиента)">
+                <input type="text"  id="ashC2T" value="${c2}" class="metro-input" style="width:90px;font-size:11px" placeholder="${_ashT('admin_shop_no_gradient')}">
                 <button type="button" id="ashClearGradBtn" class="metro-btn secondary" style="font-size:10px;padding:3px 7px">✕</button>
             </div>${symRow}`;
         _ashBindGradient(pd, cat);
@@ -329,7 +329,7 @@ function _ashUpdateColorHelper() {
         const c = _ashSafeHex(pd.color, '#1283b9');
         const titleLabelRow = cat === 'title' ? `
             <div style="display:flex;gap:8px;align-items:center">
-                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">Текст звания</label>
+                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_title_text')}</label>
                 <input type="text" id="ashTitleLabel" value="${_ashEsc(pd.label || '')}" class="metro-input" maxlength="48">
             </div>` : '';
         fields.innerHTML = `
@@ -355,22 +355,22 @@ function _ashUpdateColorHelper() {
         if (bgUpload) bgUpload.classList.add('hidden');
         const currentCls = pd.css_class || 'frame-none';
         const frames = [
-            { value: 'frame-none',     label: '— Нет рамки',   style: '' },
-            { value: 'frame-silver',   label: '⬜ Серебро',     style: 'box-shadow:0 0 0 3px #c0c0c0;border-radius:4px;' },
-            { value: 'frame-gold',     label: '🟨 Золото',      style: 'box-shadow:0 0 0 3px #ffd700,0 0 10px rgba(255,215,0,0.5);border-radius:4px;' },
-            { value: 'frame-neon',     label: '🟦 Неон',        style: 'box-shadow:0 0 0 2px #06b6d4,0 0 12px rgba(6,182,212,0.6);border-radius:4px;' },
-            { value: 'frame-champion', label: '🟣 Чемпион',     style: 'box-shadow:0 0 0 3px #9333ea,0 0 18px rgba(147,51,234,0.7);border-radius:4px;' },
-            { value: 'frame-ember',    label: '🟠 Искра',        style: 'box-shadow:0 0 0 3px #f97316,0 0 14px rgba(249,115,22,0.75);border-radius:4px;' },
+            { value: 'frame-none',     label: _ashT('admin_shop_frame_none'),     style: '' },
+            { value: 'frame-silver',   label: _ashT('admin_shop_frame_silver'),   style: 'box-shadow:0 0 0 3px #c0c0c0;border-radius:4px;' },
+            { value: 'frame-gold',     label: _ashT('admin_shop_frame_gold'),     style: 'box-shadow:0 0 0 3px #ffd700,0 0 10px rgba(255,215,0,0.5);border-radius:4px;' },
+            { value: 'frame-neon',     label: _ashT('admin_shop_frame_neon'),     style: 'box-shadow:0 0 0 2px #06b6d4,0 0 12px rgba(6,182,212,0.6);border-radius:4px;' },
+            { value: 'frame-champion', label: _ashT('admin_shop_frame_champion'), style: 'box-shadow:0 0 0 3px #9333ea,0 0 18px rgba(147,51,234,0.7);border-radius:4px;' },
+            { value: 'frame-ember',    label: _ashT('admin_shop_frame_ember'),    style: 'box-shadow:0 0 0 3px #f97316,0 0 14px rgba(249,115,22,0.75);border-radius:4px;' },
         ];
         fields.innerHTML = `
             <div style="display:flex;gap:8px;align-items:center">
-                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">Рамка</label>
+                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_frame')}</label>
                 <select id="ashFrameSel" class="metro-select" style="font-size:12px">
                     ${frames.map(f => `<option value="${f.value}"${f.value === currentCls ? ' selected' : ''}>${f.label}</option>`).join('')}
                 </select>
             </div>
             <div style="display:flex;gap:10px;align-items:center;margin-top:6px">
-                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">Превью</label>
+                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_preview')}</label>
                 <div id="ashFramePreview" style="font-size:2rem;padding:6px;display:inline-block;${frames.find(f=>f.value===currentCls)?.style||''}">😶</div>
             </div>`;
         if (preview) preview.style.display = 'none';
@@ -508,7 +508,7 @@ function _ashInitBgUpload() {
         uploadBtn.addEventListener('click', async () => {
             if (!_adminShopBgFileObj) return;
             const msgEl = document.getElementById('adminShopBgMsg');
-            if (msgEl) { msgEl.textContent = '📤 Загрузка...'; msgEl.style.color = 'var(--metro-text-dim)'; }
+            if (msgEl) { msgEl.textContent = _ashT('uploading'); msgEl.style.color = 'var(--metro-text-dim)'; }
             uploadBtn.disabled = true;
 
             try {

@@ -106,6 +106,8 @@
         daily_claim_btn: "Получить награду", daily_tomorrow_label: "Завтра:",
         daily_day_label: "День", daily_streak_label: "Стрик:",
         daily_streak_day_one: "день", daily_streak_day_few: "дня", daily_streak_day_many: "дней",
+        quest_title: "Ежедневные квесты",
+        stat_general_title: "Общая статистика", stat_best_combo: "Лучшее комбо", stat_fav_category: "Любимая категория", stat_cat_title: "По категориям",
         card: "Карта",
         hint_reveal_one: "💡 Карта", hint_reveal_pair: "🔍 Пара", hint_extra_turn: "🔄 Ход",
         hint_not_enough_coins: "Недостаточно Memcoin!", hint_limit_reached: "Лимит подсказок исчерпан!",
@@ -179,7 +181,57 @@
         admin_shop_bg_upload: "🖼️ Загрузить фон:", admin_shop_bg_pick: "Выбрать файл",
         admin_shop_bg_hint: "PNG/JPG/WebP, макс. 2MB", admin_shop_bg_ok: "✅ Загружено:",
         admin_shop_bg_err: "Ошибка загрузки изображения", admin_shop_bg_size_err: "Файл слишком большой (макс. 2MB)",
-        admin_shop_save: "💾 Сохранить", admin_shop_cancel: "✕ Отмена", admin_tab_shop: "🛍️ Магазин"
+        admin_shop_save: "💾 Сохранить", admin_shop_cancel: "✕ Отмена", admin_tab_shop: "🛍️ Магазин",
+
+        /* ── Мультиязычность: серверные ошибки и динамические данные ── */
+        rate_limit_auth: "Слишком много попыток входа. Попробуйте позже",
+        rate_limit_register: "Слишком много регистраций. Попробуйте позже",
+        rate_limit_suggest: "Слишком много предложений. Попробуйте позже",
+        rate_limit_generic: "Слишком много запросов, притормозите",
+        csrf_invalid: "Сессия устарела, обновите страницу (F5)",
+        access_denied: "Доступ запрещён",
+        not_found: "Не найдено",
+        hint_no_cards: "Подсказка недоступна: все карты уже открыты",
+        daily_claim_toast: "Ежедневный бонус: +{0} MC! Серия: {1} дн.",
+        generic_error: "Ошибка", admin_save_error: "Ошибка сохранения",
+        /* категории (cat_<key_name>; админские сходят на display_name из БД) */
+        cat_animals: "Животные", cat_objects: "Объекты", cat_food: "Еда", cat_clocks: "Часы",
+        cat_transport: "Транспорт", cat_smails: "Смайлы", cat_stars: "Звёзды", cat_hearts: "Сердца",
+        /* звания: и подпись бейджа, и имя товара в магазине */
+        shop_title_none: "Нет", shop_title_veteran: "Ветеран", shop_title_master: "Мастер",
+        shop_title_legend: "Легенда", shop_title_king: "Король метро", shop_title_trailblazer: "Первопроходец",
+        /* названия старых сеяных товаров (shop_<item_key>) */
+        shop_bg_grid: "Кибер-сетка", shop_bg_forest: "Тёмный лес",
+        shop_color_blue: "Классический синий", shop_color_purple: "Королевский фиолетовый",
+        shop_color_green: "Изумрудный", shop_color_red: "Багровый", shop_color_gold: "Золотой",
+        shop_color_cyan: "Неоновый циан",
+        shop_frame_none: "Нет", shop_frame_silver: "Серебряная рамка", shop_frame_gold: "Золотая рамка",
+        shop_frame_neon: "Неоновое свечение", shop_frame_champion: "Чемпион",
+        /* ── Аудит фронтенда: остатки хардкода ── */
+        fav_add: "В избранное", fav_remove: "Убрать из избранного",
+        status_in_game: "В игре", status_online: "В сети", status_offline: "Не в сети",
+        btn_back: "Назад",
+        shop_lp_label: "👁️ Предпросмотр", shop_lp_pairs: "цвет пар", shop_lp_player: "Игрок",
+        custom_cat_by: "от <b>{0}</b>",
+        admin_shop_symbol: "Символ", admin_shop_symbol_hint: "emoji на рубашке",
+        admin_shop_no_gradient: "(нет градиента)", admin_shop_title_text: "Текст звания",
+        admin_shop_frame_none: "— Нет рамки", admin_shop_frame_silver: "⬜ Серебро",
+        admin_shop_frame_gold: "🟨 Золото", admin_shop_frame_neon: "🟦 Неон",
+        admin_shop_frame_champion: "🟣 Чемпион", admin_shop_frame_ember: "🟠 Искра",
+        admin_shop_frame: "Рамка", admin_shop_preview: "Превью",
+        admin_shop_active: "Активен", admin_shop_upload: "📤 Загрузить",
+        combo_label: "КОМБО", shop_title: "🛍️ Магазин",
+        daily_reward_title: "☀️ Ежедневная награда",
+        daily_base_reward_lbl: "Базовая награда (день 1, MC)",
+        daily_reward_formula: "День N = база × min(N, 50). Максимум: база × 50",
+        pregame_games_lbl: "игр", pregame_winrate_lbl: "% побед",
+        admin_panel_title: "Админ-панель", leaderboard_title: "Лидерборд",
+        toggle_sound: "Переключить звук",
+        game_rooms_aria: "Игровые комнаты", game_board_aria: "Игровое поле", board_aria: "Игровое поле",
+        hint_count_title: "Осталось подсказок", shop_sort_aria: "Сортировка магазина",
+        pub_profile_aria: "Профиль игрока",
+        room_closed: "Комната закрыта", kicked: "Вас исключили из комнаты",
+        invalid_image: "Недопустимое изображение"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_ru = data; }

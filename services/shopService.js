@@ -229,10 +229,15 @@ function buyItem(userId, itemKey, callback) {
         );
         if (update.changes !== 1) return { ok: false, error: 'not_enough_coins' };
 
+        // Гонка двух параллельных покупок: оба соединения проходят проверку
+        // «нет в инвентаре» (REPEATABLE READ не видит чужую незафиксированную
+        // строку), поэтому уникальный ключ ловит второй INSERT. IGNORE даёт
+        // changes=0 -> дружелюбное already_owned вместо db_error.
         const insertSql = db.type === 'mysql'
-            ? 'INSERT INTO user_inventory (user_id, item_key) VALUES (?, ?)'
-            : 'INSERT INTO user_inventory (user_id, item_key) VALUES (?, ?)';
-        await tx.run(insertSql, [userId, itemKey]);
+            ? 'INSERT IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)'
+            : 'INSERT OR IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)';
+        const inserted = await tx.run(insertSql, [userId, itemKey]);
+        if (!inserted || inserted.changes !== 1) return { ok: false, error: 'already_owned' };
         const updated = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
         return { ok: true, newBalance: updated?.coins || 0, item: { ...item, preview_data: sanitizePreviewData(item.category, item.preview_data) } };
     }).then(result => callback(null, result))

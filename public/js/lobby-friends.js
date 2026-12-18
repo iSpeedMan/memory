@@ -94,7 +94,8 @@ function renderFriendsList() {
                 const frameClass = ['frame-silver','frame-gold','frame-neon','frame-champion','frame-ember'].includes(r.frame_class) ? r.frame_class : '';
                 const nameColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(r.name_color || '') ? r.name_color : '';
                 const titleColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(r.title_color || '') ? r.title_color : '';
-                const title = r.title_label ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(r.title_label)}</small>` : '';
+                const titleText = window.titleName ? window.titleName(r.title_key, r.title_label) : r.title_label;
+                const title = titleText ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(titleText)}</small>` : '';
                 return `
                 <div class="friend-item friend-request">
                         <span class="friend-item-avatar ${frameClass}">${window.escHtml(r.requester_avatar || '😶')}</span>
@@ -123,13 +124,14 @@ function renderFriendsList() {
             const frameClass = ['frame-silver','frame-gold','frame-neon','frame-champion','frame-ember'].includes(f.frame_class) ? f.frame_class : '';
             const nameColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(f.name_color || '') ? f.name_color : '';
             const titleColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(f.title_color || '') ? f.title_color : '';
-            const title = f.title_label ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(f.title_label)}</small>` : '';
+            const titleText = window.titleName ? window.titleName(f.title_key, f.title_label) : f.title_label;
+            const title = titleText ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(titleText)}</small>` : '';
             return `<div class="friend-item">
                 <button class="fr-profile" data-username="${window.escHtml(fname)}" title="${window.t('view_profile') || 'View profile'}">
                     <span class="friend-item-avatar ${frameClass}">${window.escHtml(favatar)}</span>
                     <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(fname)}${title}${badge}</span>
                 </button>
-                <span class="friend-online-dot ${dotClass}" title="${isInGame ? 'in game' : (isOnline ? 'online' : 'offline')}"></span>
+                <span class="friend-online-dot ${dotClass}" title="${isInGame ? window.escHtml(window.t('status_in_game')) : (isOnline ? window.escHtml(window.t('status_online')) : window.escHtml(window.t('status_offline')))}"></span>
                 <div class="friend-actions">
                     <button class="fr-btn fr-dm" data-friend="${fid}" data-name="${window.escHtml(fname)}" data-avatar="${window.escHtml(favatar)}">${window.t('btn_open_dm')}</button>
                     <button class="fr-btn fr-invite" data-friend="${fid}" data-name="${window.escHtml(fname)}">${window.t('btn_invite_game')}</button>
@@ -381,7 +383,7 @@ if (_friendsListEl) {
             if (!actionsEl) return;
             actionsEl.dataset.confirmFid = fid;
             actionsEl.innerHTML = `
-                <span class="fr-confirm-label">${window.escHtml(fname)}?</span>
+                <span class="fr-confirm-label">${window.t('confirm_remove_friend').replace('{name}', window.escHtml(fname))}</span>
                 <button class="fr-btn fr-confirm-yes" data-friend="${fid}">✓</button>
                 <button class="fr-btn fr-confirm-no">✕</button>`;
         } else if (btn.classList.contains('fr-confirm-yes')) {

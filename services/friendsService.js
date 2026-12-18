@@ -15,6 +15,7 @@ function attachShopCosmetics(row) {
         ...result,
         frame_class: frame.css_class || null,
         title_label: title.label || null,
+        title_key: row.title_key || null,
         title_color: title.color || null,
         name_color: nameColor.color || null,
     };
@@ -83,6 +84,7 @@ function getFriends(userId, callback) {
     db.all(
         `SELECT f.id, friend.id AS friend_id, friend.username AS friend_name, friend.avatar AS friend_avatar,
             frame.preview_data AS frame_preview, title.preview_data AS title_preview,
+            title.item_key AS title_key,
             name_color.preview_data AS name_color_preview
          FROM friends f
          JOIN users friend ON (
@@ -103,6 +105,7 @@ function getPendingRequests(userId, callback) {
     db.all(
         `SELECT f.id, f.requester_id, u.username AS requester_name, u.avatar AS requester_avatar, f.created_at,
             frame.preview_data AS frame_preview, title.preview_data AS title_preview,
+            title.item_key AS title_key,
             name_color.preview_data AS name_color_preview
          FROM friends f
          JOIN users u ON u.id = f.requester_id

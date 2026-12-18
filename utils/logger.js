@@ -8,7 +8,9 @@ const logger = pino({
         transport: {
             target: 'pino-pretty',
             options: {
-                colorize: true,
+                // Цвет — только при интерактивном терминале; под supervise-daemon
+                // stdout уходит в syslog, ANSI-коды там только замусоривают файл.
+                colorize: !!process.stdout.isTTY,
                 translateTime: 'HH:MM:ss',
                 ignore: 'pid,hostname',
                 messageFormat: '{msg}'

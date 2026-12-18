@@ -72,7 +72,7 @@ router.get('/', async (req, res) => {
             res.json(cats);
         });
     } catch (e) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(500).json({ error: i18n.t('server_error', getLang(req)) });
     }
 });
 
@@ -94,7 +94,7 @@ router.post('/suggest', suggestLimiter, (req, res, next) => {
     if (files.length > 0) {
         if (files.some(file => !validateImageFile(file, Object.keys(MIME_EXT)))) {
             cleanupFiles(files);
-            return res.status(400).json({ error: 'invalid_image' });
+            return res.status(400).json({ error: i18n.t('invalid_image', lang) });
         }
         if (files.length < 9 || files.length > 32) {
             cleanupFiles(files);

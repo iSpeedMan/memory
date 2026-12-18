@@ -37,7 +37,7 @@
     <!-- AUTH SCREEN -->
     <div id="authScreen" class="screen hidden">
         <div class="metro-container" id="loginPanel">
-            <form id="loginForm" autocomplete="on" onsubmit="return false">
+            <form id="loginForm" autocomplete="on">
             <h1 class="metro-title" data-i18n="title_login">login</h1>
             <div id="authError" class="metro-error hidden"></div>
             <input type="text" id="username" class="metro-input" autocomplete="username" placeholder="Username" data-i18n="ph_login">
@@ -51,7 +51,7 @@
         </div>
         
         <div class="metro-container hidden" id="registerPanel">
-            <form id="registerForm" autocomplete="on" onsubmit="return false">
+            <form id="registerForm" autocomplete="on">
             <h1 class="metro-title" data-i18n="title_reg">register</h1>
             <div id="regError" class="metro-error hidden"></div>
             <input type="text" id="regUsername" class="metro-input" autocomplete="username" placeholder="Username" data-i18n="ph_login">
@@ -77,7 +77,7 @@
         </div>
 
         <div class="metro-container hidden" id="resetPanel">
-            <form id="resetForm" autocomplete="on" onsubmit="return false">
+            <form id="resetForm" autocomplete="on">
             <h1 class="metro-title" data-i18n="title_new_pass">new password</h1>
             <div id="resetMsg" class="metro-error hidden"></div>
             <input type="hidden" id="resetTokenVal">
@@ -97,11 +97,11 @@
                     <span class="coins-header-badge" id="coinsHeaderBadge">🪙<span class="coins-display-val">0</span></span>
                 </div>
                 <div class="metro-user-bar">
-                    <button type="button" id="adminBtn" class="metro-btn accent-purple hidden admin-header-btn" title="Admin panel" aria-label="Admin panel">⚙️<span id="adminHeaderBadge" class="pending-badge admin-header-badge hidden">0</span></button>
-                    <button type="button" id="leaderboardToggleBtn" class="metro-btn accent-green mobile-only" title="Leaderboard" aria-label="Open leaderboard">🏆</button>
-                    <button type="button" id="chatToggleBtn" class="metro-btn accent-blue mobile-only" title="Chat" aria-label="Open chat">💬</button>
-                    <button type="button" id="friendsBtn" class="metro-btn accent-purple" title="Friends" aria-label="Friends">👥<span id="friendsBadge" class="friends-notif-badge hidden">0</span></button>
-                    <button type="button" id="muteBtn" class="metro-btn accent-orange" aria-label="Toggle sound"><span id="muteIcon">🔊</span></button>
+                    <button type="button" id="adminBtn" class="metro-btn accent-purple hidden admin-header-btn" title="Admin panel" aria-label="Admin panel" data-i18n="admin_panel_title" data-i18n-attr="title,aria-label">⚙️<span id="adminHeaderBadge" class="pending-badge admin-header-badge hidden">0</span></button>
+                    <button type="button" id="leaderboardToggleBtn" class="metro-btn accent-green mobile-only" title="Leaderboard" aria-label="Open leaderboard" data-i18n="leaderboard_title" data-i18n-attr="title,aria-label">🏆</button>
+                    <button type="button" id="chatToggleBtn" class="metro-btn accent-blue mobile-only" title="Chat" aria-label="Open chat" data-i18n="chat_title" data-i18n-attr="title,aria-label">💬</button>
+                    <button type="button" id="friendsBtn" class="metro-btn accent-purple" title="Friends" aria-label="Friends" data-i18n="friends_title" data-i18n-attr="title,aria-label">👥<span id="friendsBadge" class="friends-notif-badge hidden">0</span></button>
+                    <button type="button" id="muteBtn" class="metro-btn accent-orange" aria-label="Toggle sound" data-i18n="toggle_sound" data-i18n-attr="aria-label"><span id="muteIcon">🔊</span></button>
                     <div class="user-profile-trigger" id="profileTrigger">
                         <span id="currentUserRankBadge" class="rank-badge hidden"></span>
                         <span id="currentUserAvatar" class="user-avatar">😶</span>
@@ -110,7 +110,7 @@
                         </span>
                     </div>
                     <button type="button" id="logoutBtn" class="metro-btn danger exit"><span data-i18n="btn_logout">Logout</span></button>
-                    <button type="button" id="infoBtn" class="metro-btn accent-blue" title="Announcements" aria-label="Announcements" data-i18n-title="info_btn_title">!<span id="infoBadge" class="pending-badge info-badge hidden"></span></button>
+                    <button type="button" id="infoBtn" class="metro-btn accent-blue" title="Announcements" aria-label="Announcements" data-i18n="info_btn_title" data-i18n-attr="title,aria-label">!<span id="infoBadge" class="pending-badge info-badge hidden"></span></button>
                 </div>
             </div>
 
@@ -128,7 +128,7 @@
                             <select id="leaderCat" class="metro-select">
                                 <option value="all" data-i18n="all_cats">All categories</option>
                             </select>
-                            <div id="leaderboardBox" class="metro-list" role="list" aria-label="Leaderboard" aria-live="polite" aria-atomic="true"></div>
+                            <div id="leaderboardBox" class="metro-list" role="list" aria-label="Leaderboard" aria-live="polite" aria-atomic="true" data-i18n="leaderboard_title" data-i18n-attr="aria-label"></div>
                             <button type="button" id="closeLeaderboardBtn" class="metro-btn secondary mt-l w-100 mobile-only" data-i18n="btn_close">Close</button>
                         </div>
                     </div>
@@ -155,7 +155,7 @@
                         </div>
                         <input type="text" id="roomSearch" class="metro-input search-input" placeholder="Search..." data-i18n="ph_search">
                     </div>
-                    <div id="roomsContainer" class="metro-tile-grid" role="list" aria-label="Game rooms" aria-live="polite" aria-atomic="false"></div>
+                    <div id="roomsContainer" class="metro-tile-grid" role="list" aria-label="Game rooms" aria-live="polite" aria-atomic="false" data-i18n="game_rooms_aria" data-i18n-attr="aria-label"></div>
                 </div>
             </div>
         </div>
@@ -176,11 +176,11 @@
     </div>
 
     <!-- GAME SCREEN -->
-    <div id="gameScreen" class="screen hidden" role="main" aria-label="Game board">
+    <div id="gameScreen" class="screen hidden" role="main" aria-label="Game board" data-i18n="game_board_aria" data-i18n-attr="aria-label">
         <div class="metro-game-layout">
             <div id="comboContainer" class="combo-container">
                 <div id="comboPopup" class="combo-popup">
-                    <span class="combo-label">COMBO</span>
+                    <span class="combo-label" data-i18n="combo_label">COMBO</span>
                     <span id="comboMultiplier" class="combo-multiplier">×2</span>
                 </div>
             </div>
@@ -225,31 +225,31 @@
                     <div id="imgPreloadFill" class="img-preload-fill"></div>
                     <span id="imgPreloadLabel" class="img-preload-label"></span>
                 </div>
-                <div id="board" class="metro-board" role="grid" aria-label="Memory card board" aria-live="polite" aria-atomic="false"></div>
+                <div id="board" class="metro-board" role="grid" aria-label="Memory card board" aria-live="polite" aria-atomic="false" data-i18n="board_aria" data-i18n-attr="aria-label"></div>
             </div>
             
             <div class="gameScreenBtn">
                 <div id="hintBtnsWrap" class="hint-btns-wrap hidden">
-                    <span class="hint-count-badge" title="Hints remaining"><span id="hintCountDisplay">3</span></span>
+                    <span class="hint-count-badge" title="Hints remaining" data-i18n="hint_count_title" data-i18n-attr="title"><span id="hintCountDisplay">3</span></span>
                     <div class="game-coins-badge">🪙 <span class="coins-display-val game-coins-val">0</span></div>
                     <div class="hint-btn-col">
-                        <button type="button" id="hintRevealOneBtn" class="metro-btn hint-btn" title="Reveal one card">💡</button>
+                        <button type="button" id="hintRevealOneBtn" class="metro-btn hint-btn" title="Reveal one card" data-i18n="hint_reveal_one" data-i18n-attr="title">💡</button>
                         <span class="hint-cost-label" id="hintCost_reveal_one"></span>
                     </div>
                     <div class="hint-btn-col">
-                        <button type="button" id="hintRevealPairBtn" class="metro-btn hint-btn" title="Reveal a pair">🔍</button>
+                        <button type="button" id="hintRevealPairBtn" class="metro-btn hint-btn" title="Reveal a pair" data-i18n="hint_reveal_pair" data-i18n-attr="title">🔍</button>
                         <span class="hint-cost-label" id="hintCost_reveal_pair"></span>
                     </div>
                     <div class="hint-btn-col">
-                        <button type="button" id="hintExtraTurnBtn" class="metro-btn hint-btn" title="Extra turn">🔄</button>
+                        <button type="button" id="hintExtraTurnBtn" class="metro-btn hint-btn" title="Extra turn" data-i18n="hint_extra_turn" data-i18n-attr="title">🔄</button>
                         <span class="hint-cost-label" id="hintCost_extra_turn"></span>
                     </div>
                 </div>
                 <button type="button" id="exitLobbyBtn" class="metro-btn danger mt-l exit-lobby">
                     <span data-i18n="btn_exit_lobby">Back to Lobby</span>
                 </button>
-                <button type="button" id="gameChatToggle" class="metro-btn accent-purple game-chat-btn" aria-label="Chat">💬</button>
-                <button type="button" id="muteBtn-game" class="metro-btn accent-orange" aria-label="Toggle sound"><span id="muteIcon-game">🔊</span></button>
+                <button type="button" id="gameChatToggle" class="metro-btn accent-purple game-chat-btn" aria-label="Chat" data-i18n="chat_title" data-i18n-attr="aria-label">💬</button>
+                <button type="button" id="muteBtn-game" class="metro-btn accent-orange" aria-label="Toggle sound" data-i18n="toggle_sound" data-i18n-attr="aria-label"><span id="muteIcon-game">🔊</span></button>
             </div>
 
             <!-- Game Chat Panel -->
@@ -274,7 +274,7 @@
             <div class="profile-coins-display">🪙 <span data-i18n="coins_label">Memcoin</span>: <strong id="profileCoinsVal" class="coins-display-val text-accent">0</strong> <span class="coins-mc-label">MC</span></div>
             <div class="metro-tabs metro-tabs-scroll mb-l">
                 <button type="button" id="profTabSettings" class="metro-btn accent-purple" data-i18n="tab_settings">⚙️</button>
-                <button type="button" id="profTabShop" class="metro-btn secondary" title="Магазин">🛍️</button>
+                <button type="button" id="profTabShop" class="metro-btn secondary" title="Магазин" data-i18n="shop_cat_title" data-i18n-attr="title">🛍️</button>
                 <button type="button" id="profTabHistory" class="metro-btn secondary" data-i18n="tab_history">📖</button>
                 <button type="button" id="profTabStats" class="metro-btn secondary" data-i18n="tab_game_stats">👑</button>
                 <button type="button" id="profTabAchievements" class="metro-btn secondary" data-i18n="tab_achievements">🎀</button>
@@ -292,16 +292,16 @@
                     <input type="text" id="profAvatar" class="metro-input avatar-input" maxlength="2" placeholder="😶">
                 </div>
                 <div class="metro-form-group">
-                    <label id="lbl_gender_label">Пол:</label>
+                    <label id="lbl_gender_label" data-i18n="lbl_gender">Пол:</label>
                     <select id="profGender" class="metro-select">
-                        <option value="" id="opt_gender_none">Не указан</option>
-                        <option value="male" id="opt_gender_male">Мужской</option>
-                        <option value="female" id="opt_gender_female">Женский</option>
+                        <option value="" id="opt_gender_none" data-i18n="gender_not_specified">Не указан</option>
+                        <option value="male" id="opt_gender_male" data-i18n="gender_male">Мужской</option>
+                        <option value="female" id="opt_gender_female" data-i18n="gender_female">Женский</option>
                     </select>
                 </div>
                 <div class="metro-form-group">
                     <label data-i18n="lbl_pass">Change password:</label>
-                    <form id="profilePasswordForm" autocomplete="on" onsubmit="return false">
+                    <form id="profilePasswordForm" autocomplete="on">
                     <input type="text" id="profilePasswordUsername" class="sr-only" autocomplete="username" tabindex="-1" aria-hidden="true" value="">
                     <input type="password" id="profNewPassword" class="metro-input" autocomplete="new-password" placeholder="New password" data-i18n="ph_new_pass">
                     </form>
@@ -346,13 +346,13 @@
 
             <!-- Shop Tab -->
             <div id="profSectionShop" class="hidden">
-                <h2 class="metro-subtitle mb-s">🛍️ Магазин</h2>
+                <h2 class="metro-subtitle mb-s" data-i18n="shop_title">🛍️ Магазин</h2>
                 <div class="metro-tabs mb-m admin-stats-tabs shop-tab-bar">
-                    <button type="button" class="metro-btn accent-purple shop-cat-tab" data-cat="card_skin">🃏 Рубашки</button>
-                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="board_bg">🎨 Фоны</button>
-                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="match_color">🎯 Цвета</button>
-                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="avatar_frame">🖼️ Рамки</button>
-                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="title">🏷️ Звания</button>
+                    <button type="button" class="metro-btn accent-purple shop-cat-tab" data-cat="card_skin" data-i18n="shop_cat_card_skin">🃏 Рубашки</button>
+                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="board_bg" data-i18n="shop_cat_board_bg">🎨 Фоны</button>
+                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="match_color" data-i18n="shop_cat_match_color">🎯 Цвета</button>
+                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамки</button>
+                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="title" data-i18n="shop_cat_title">🏷️ Звания</button>
                     <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</button>
                 </div>
                 <div class="shop-controls">
@@ -361,7 +361,7 @@
                         <input type="checkbox" id="shopOwnedOnly">
                         <span data-i18n="shop_owned_only">Только мои</span>
                     </label>
-                    <select id="shopSort" class="metro-select mb-0" aria-label="Сортировка магазина">
+                    <select id="shopSort" class="metro-select mb-0" aria-label="Сортировка магазина" data-i18n="shop_sort_aria" data-i18n-attr="aria-label">
                         <option value="recommended" data-i18n="shop_sort_recommended">Сначала рекомендуемые</option>
                         <option value="price_asc" data-i18n="shop_sort_price_asc">Сначала дешевле</option>
                         <option value="price_desc" data-i18n="shop_sort_price_desc">Сначала дороже</option>
@@ -372,7 +372,7 @@
                 <div id="shopItemsGrid" class="shop-items-grid"></div>
                 <div id="shopMsg" class="hidden" style="font-size:13px;margin-top:8px"></div>
                 <div id="shopLivePreview" class="shop-live-preview hidden">
-                    <div class="shop-lp-label">👁️ Предпросмотр</div>
+                    <div class="shop-lp-label" data-i18n="shop_lp_label">👁️ Предпросмотр</div>
                     <div class="shop-lp-body">
                         <div class="shop-lp-cosm" id="shopLpCosm"></div>
                         <div class="shop-lp-player" id="shopLpPlayer"></div>
@@ -429,12 +429,12 @@
     </div>
 
     <!-- ADMIN MODAL -->
-    <div id="adminModal" class="metro-modal hidden" role="dialog" aria-modal="true" aria-label="Admin panel">
+    <div id="adminModal" class="metro-modal hidden" role="dialog" aria-modal="true" aria-label="Admin panel" data-i18n="admin_panel_title" data-i18n-attr="aria-label">
         <div class="metro-modal-content wide">
             <div class="metro-tabs mb-l">
                 <button type="button" id="tabUsersBtn" class="metro-btn secondary" data-i18n="title_users">👤</button>
                 <button type="button" id="tabCatsBtn" class="metro-btn accent-purple" data-i18n="title_cats">📚</button>
-                <button type="button" id="tabShopBtn" class="metro-btn secondary" title="Магазин">🛍️</button>
+                <button type="button" id="tabShopBtn" class="metro-btn secondary" title="Магазин" data-i18n="shop_cat_title" data-i18n-attr="title">🛍️</button>
                 <button type="button" id="tabStatsBtn" class="metro-btn secondary" data-i18n="tab_server_stats">🗄️</button>
                 <button type="button" id="tabCustomCatsBtn" class="metro-btn secondary">
                     <span data-i18n="tab_custom_cats">🪄</span>
@@ -503,7 +503,7 @@
                 <input type="hidden" id="editUserId" value="">
                 <input type="text" id="adminUsername" class="metro-input" autocomplete="username" placeholder="Username" data-i18n="ph_login">
                 <input type="email" id="adminEmail" class="metro-input" placeholder="Email" data-i18n="ph_email_prof">
-                <form id="adminUserPasswordForm" autocomplete="on" onsubmit="return false">
+                <form id="adminUserPasswordForm" autocomplete="on">
                 <input type="text" id="adminPasswordUsername" class="sr-only" autocomplete="username" tabindex="-1" aria-hidden="true" value="">
                 <input type="password" id="adminPassword" class="metro-input" autocomplete="new-password" placeholder="Password" data-i18n="ph_pass">
                 </form>
@@ -561,11 +561,11 @@
                             <input type="number" id="adminHint_suggest_cat_cost" class="metro-input hint-num-input" min="0" max="9999" value="50">
                         </div>
                         <hr class="admin-divider mt-s mb-s">
-                        <label class="metro-subtitle d-block mb-s">☀️ Ежедневная награда</label>
+                        <label class="metro-subtitle d-block mb-s" data-i18n="daily_reward_title">☀️ Ежедневная награда</label>
                         <div class="admin-hint-settings-grid">
-                            <label class="metro-label">Базовая награда (день 1, MC)</label>
+                            <label class="metro-label" data-i18n="daily_base_reward_lbl">Базовая награда (день 1, MC)</label>
                             <input type="number" id="adminHint_daily_base_reward" class="metro-input hint-num-input" min="1" max="999" value="5">
-                            <label class="metro-label text-dim">День N = база × min(N, 50). Максимум: база × 50</label>
+                            <label class="metro-label text-dim" data-i18n="daily_reward_formula">День N = база × min(N, 50). Максимум: база × 50</label>
                             <div></div>
                         </div>
                         <button type="button" id="saveGameRewardsBtn" class="metro-btn accent-orange mt-s w-100" data-i18n="game_rewards_title">💾 Save</button>
@@ -606,11 +606,11 @@
             <!-- Shop Management Tab -->
             <div id="adminShopSection" class="hidden">
                 <div class="metro-tabs mb-m admin-stats-tabs shop-tab-bar">
-                    <button type="button" class="metro-btn accent-purple admin-shop-cat-tab" data-cat="card_skin">🃏 Рубашки</button>
-                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="board_bg">🎨 Фоны</button>
-                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="match_color">🎯 Цвета</button>
-                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="avatar_frame">🖼️ Рамки</button>
-                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="title">🏷️ Звания</button>
+                    <button type="button" class="metro-btn accent-purple admin-shop-cat-tab" data-cat="card_skin" data-i18n="shop_cat_card_skin">🃏 Рубашки</button>
+                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="board_bg" data-i18n="shop_cat_board_bg">🎨 Фоны</button>
+                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="match_color" data-i18n="shop_cat_match_color">🎯 Цвета</button>
+                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамки</button>
+                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="title" data-i18n="shop_cat_title">🏷️ Звания</button>
                     <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</button>
                 </div>
                 <div id="adminShopItemsList" class="metro-list mb-l"></div>
@@ -620,26 +620,26 @@
                 <div class="admin-shop-form-grid">
                     <input type="text"   id="adminShopItemKey" class="metro-input" placeholder="Уникальный ключ (card_red)" autocomplete="off">
                     <select id="adminShopCategory" class="metro-select">
-                        <option value="card_skin">🃏 Рубашка карты</option>
-                        <option value="board_bg">🎨 Фон доски</option>
-                        <option value="match_color">🎯 Цвет матча</option>
-                        <option value="avatar_frame">🖼️ Рамка аватара</option>
-                        <option value="title">🏷️ Звание</option>
+                        <option value="card_skin" data-i18n="shop_cat_card_skin">🃏 Рубашка карты</option>
+                        <option value="board_bg" data-i18n="shop_cat_board_bg">🎨 Фон доски</option>
+                        <option value="match_color" data-i18n="shop_cat_match_color">🎯 Цвет матча</option>
+                        <option value="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамка аватара</option>
+                        <option value="title" data-i18n="shop_cat_title">🏷️ Звание</option>
                         <option value="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</option>
                     </select>
                     <input type="text"   id="adminShopName"    class="metro-input" placeholder="Название (RU)" data-i18n="admin_shop_name_ru">
                     <input type="text"   id="adminShopNameEn"  class="metro-input" placeholder="Name (EN)" data-i18n="admin_shop_name_en">
                     <input type="number" id="adminShopPrice"   class="metro-input" placeholder="Цена MC" min="0">
                     <select id="adminShopRarity" class="metro-select">
-                        <option value="common">Common</option>
-                        <option value="rare">Rare</option>
-                        <option value="epic">Epic</option>
-                        <option value="legendary">Legendary</option>
+                        <option value="common" data-i18n="shop_rarity_common">Common</option>
+                        <option value="rare" data-i18n="shop_rarity_rare">Rare</option>
+                        <option value="epic" data-i18n="shop_rarity_epic">Epic</option>
+                        <option value="legendary" data-i18n="shop_rarity_legendary">Legendary</option>
                     </select>
                     <label class="metro-checkbox" style="align-self:center">
                         <input type="checkbox" id="adminShopActive" checked>
                         <span class="checkbox-custom"></span>
-                        <span>Активен</span>
+                        <span data-i18n="admin_shop_active">Активен</span>
                     </label>
                 </div>
                 <div class="admin-shop-description-grid mt-s">
@@ -660,7 +660,7 @@
                         <input type="file" id="adminShopBgFile" accept="image/png,image/jpeg,image/webp" style="display:none">
                         <button type="button" id="adminShopBgPickBtn" class="metro-btn secondary" style="font-size:11px;padding:4px 10px" data-i18n="admin_shop_bg_pick">Выбрать файл</button>
                         <span id="adminShopBgFileName" style="font-size:11px;color:var(--metro-text-dim)" data-i18n="admin_shop_bg_hint">PNG/JPG/WebP, макс. 2MB</span>
-                        <button type="button" id="adminShopBgUploadBtn" class="metro-btn primary hidden" style="font-size:11px;padding:4px 10px">📤 Загрузить</button>
+                        <button type="button" id="adminShopBgUploadBtn" class="metro-btn primary hidden" style="font-size:11px;padding:4px 10px" data-i18n="admin_shop_upload">📤 Загрузить</button>
                     </div>
                     <div id="adminShopBgPreviewImg" style="margin-top:8px"></div>
                     <div id="adminShopBgMsg" style="font-size:11px;margin-top:4px"></div>
@@ -810,12 +810,12 @@
                 </div>
                 <button type="button" id="startLocalGameBtn" class="metro-btn primary w-100" data-i18n="start_local_game">▶ Start Game</button>
             </div>
-            <button type="button" id="closeStartGameBtn" class="metro-btn secondary w-100 mt-s" aria-label="Close" data-i18n="btn_close">Close</button>
+            <button type="button" id="closeStartGameBtn" class="metro-btn secondary w-100 mt-s" aria-label="Close" data-i18n="btn_close" data-i18n-attr="aria-label">Close</button>
         </div>
     </div>
 
     <!-- PUBLIC PROFILE MODAL -->
-    <div id="publicProfileModal" class="metro-modal hidden" role="dialog" aria-modal="true" aria-label="Player profile">
+    <div id="publicProfileModal" class="metro-modal hidden" role="dialog" aria-modal="true" aria-label="Player profile" data-i18n="pub_profile_title" data-i18n-attr="aria-label">
         <div class="metro-modal-content">
             <h1 class="metro-title" data-i18n="pub_profile_title">player profile</h1>
             <div id="publicProfileContent" class="pub-profile-content">
@@ -830,12 +830,12 @@
         <div class="friends-modal-inner">
             <div class="friends-modal-header">
                 <h2 class="metro-subtitle" data-i18n="friends_title">friends</h2>
-                <button type="button" id="closeFriendsBtn" class="metro-btn-icon" aria-label="Close">✕</button>
+                <button type="button" id="closeFriendsBtn" class="metro-btn-icon" aria-label="Close" data-i18n="btn_close" data-i18n-attr="aria-label">✕</button>
             </div>
             <div id="friendsListView">
                 <form id="addFriendForm" class="add-friend-form">
                     <input type="text" id="addFriendInput" class="metro-input" maxlength="32" data-i18n="ph_friend_username" placeholder="Username" autocomplete="off">
-                    <button type="submit" class="metro-btn primary text-nowrap">+ Add</button>
+                    <button type="submit" class="metro-btn primary text-nowrap" data-i18n="btn_add">+ Add</button>
                 </form>
                 <div id="addFriendMsg" class="add-friend-msg"></div>
                 <div id="requestsSection" class="hidden">
@@ -846,7 +846,7 @@
             </div>
             <div id="friendsDmView" class="hidden">
                 <div class="dm-header-row">
-                    <button type="button" id="dmBackBtn" class="metro-btn-icon" aria-label="Back">←</button>
+                    <button type="button" id="dmBackBtn" class="metro-btn-icon" aria-label="Back" data-i18n="btn_back" data-i18n-attr="aria-label">←</button>
                     <span id="dmChatHeader" class="dm-chat-name"></span>
                 </div>
                 <div id="dmMessages" class="dm-messages"></div>
@@ -876,9 +876,9 @@
                 <div id="preGameP1Name" class="pre-game-name">Player 1</div>
                 <div class="pre-game-stats">
                     <span id="preGameP1Total" class="pre-game-stat-num">0</span>
-                    <span class="pre-game-stat-lbl">games</span>
+                    <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP1WinRate" class="pre-game-stat-num pre-game-wr">0%</span>
-                    <span class="pre-game-stat-lbl">win rate</span>
+                    <span class="pre-game-stat-lbl" data-i18n="pregame_winrate_lbl">win rate</span>
                 </div>
             </div>
             <div class="pre-game-vs" data-i18n="pregame_vs">VS</div>
@@ -887,9 +887,9 @@
                 <div id="preGameP2Name" class="pre-game-name">Player 2</div>
                 <div class="pre-game-stats">
                     <span id="preGameP2Total" class="pre-game-stat-num">0</span>
-                    <span class="pre-game-stat-lbl">games</span>
+                    <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP2WinRate" class="pre-game-stat-num pre-game-wr">0%</span>
-                    <span class="pre-game-stat-lbl">win rate</span>
+                    <span class="pre-game-stat-lbl" data-i18n="pregame_winrate_lbl">win rate</span>
                 </div>
             </div>
         </div>
@@ -906,7 +906,7 @@
     </div>
 
     <!-- Mention Dropdown -->
-    <div id="mentionDropdown" class="mention-dropdown hidden" role="listbox" aria-label="Mentions"></div>
+    <div id="mentionDropdown" class="mention-dropdown hidden" role="listbox" aria-label="Mentions" data-i18n="chat_title" data-i18n-attr="aria-label"></div>
 
     <div id="a11y-announce" aria-live="polite" aria-atomic="true" class="sr-only"></div>
     <div id="a11y-status" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>

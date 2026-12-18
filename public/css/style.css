@@ -3071,6 +3071,96 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     margin-top: 4px;
 }
 
+/* ==================== DAILY QUESTS CARD ==================== */
+.quests-card {
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    border: 1px solid var(--metro-surface-hover);
+    background: var(--metro-surface);
+}
+
+.quest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.quest-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.quest-item.quest-claimed {
+    opacity: 0.65;
+}
+
+.quest-icon {
+    font-size: 1.3rem;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.quest-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.quest-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+}
+
+.quest-desc {
+    font-size: 0.76rem;
+    color: var(--text-dim);
+    margin-top: 1px;
+}
+
+.quest-bar {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--metro-surface-hover);
+    margin-top: 5px;
+    overflow: hidden;
+}
+
+.quest-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent-green, #4caf50);
+    transition: width 0.3s ease;
+}
+
+.quest-right {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    min-width: 64px;
+    justify-content: flex-end;
+}
+
+.quest-progress {
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.quest-done {
+    font-size: 1.1rem;
+}
+
+.quest-claim-btn {
+    padding: 6px 10px !important;
+    font-size: 0.8rem !important;
+}
+
+/* Длинное значение (имя категории) в stat-tile не должно ломать сетку */
+.stat-count-sm {
+    font-size: 1rem !important;
+    line-height: 1.4;
+}
+
 /* Разделитель в admin-панели */
 .admin-divider {
     border: none;

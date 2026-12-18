@@ -1,8 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const logger = require('../utils/logger');
 const hintSettings = require('../services/hintSettings');
 const coinsService = require('../services/coinsService');
+const { localDateString } = require('../utils/helpers');
 const { awardDailyAchievements } = require('../services/achievementService');
 
 function requireAuth(req, res, next) {
@@ -10,8 +12,9 @@ function requireAuth(req, res, next) {
     next();
 }
 
+// YYYY-MM-DD в часовом поясе приложения (APP_TIMEZONE)
 function todayStr() {
-    return new Date().toISOString().slice(0, 10); // YYYY-MM-DD UTC
+    return localDateString();
 }
 
 function calcReward(base, streak) {
@@ -35,7 +38,7 @@ router.get('/status', requireAuth, (req, res) => {
             nextStreak = streak;
         } else {
             // Считаем: вчера было last?
-            const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+            const yesterday = localDateString(new Date(Date.now() - 86400000));
             nextStreak = (last === yesterday) ? streak + 1 : 1;
         }
 
@@ -60,7 +63,7 @@ router.post('/claim', requireAuth, (req, res) => {
     const userId = req.session.userId;
     const io = req.app.get('io');
     const today = todayStr();
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const yesterday = localDateString(new Date(Date.now() - 86400000));
 
     const cfg = hintSettings.get();
     const base = cfg.daily_base_reward || 5;
@@ -85,6 +88,7 @@ router.post('/claim', requireAuth, (req, res) => {
         awardDailyAchievements(userId, result.newStreak, io);
         res.json({ ok: true, coins: result.coins, streak: result.newStreak, tomorrowReward: result.tomorrowReward, newBalance: result.newBalance });
     }).catch(err => {
+        logger.error({ err, userId }, 'daily reward claim failed');
         if (err.code === 'NOT_FOUND') return res.status(404).json({ error: 'user_not_found' });
         res.status(500).json({ error: 'db' });
     });

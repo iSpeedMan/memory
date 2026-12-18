@@ -81,9 +81,9 @@ async function loadAdminUsers() {
                         const form = adminUsersList.querySelector(`[data-coins-form="${uid}"]`);
                         if (form) form.classList.add('hidden');
                     } else {
-                        alert(data.error || 'Error');
+                        alert(data.error || window.t('generic_error'));
                     }
-                } catch (e) { alert('Error'); }
+                } catch (e) { alert(window.t('generic_error')); }
             }
         };
     } catch(e) { console.error(e); }

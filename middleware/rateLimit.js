@@ -1,5 +1,7 @@
 const rateLimit = require('express-rate-limit');
 const redis = require('../services/redis');
+const { getLang } = require('./auth');
+const i18n = require('../public/js/i18n.js');
 
 function makeRedisStore(prefix) {
     if (!redis.isAvailable) return undefined;
@@ -15,13 +17,18 @@ function makeRedisStore(prefix) {
     }
 }
 
-function rateLimitHandler(req, res, next, options) {
-    const retryAfter = Math.ceil(options.windowMs / 1000 / 60);
-    res.set('Retry-After', String(retryAfter * 60));
-    res.status(options.statusCode).json({
-        error: options.message?.error || 'Too many requests',
-        retryAfterMinutes: retryAfter
-    });
+// Фабрика обработчика: ключ перевода замыкается, чтобы не передавать
+// кастомные опции в express-rate-limit (он валидирует конфиг и падает
+// на неизвестных ключах — ERR_ERL_UNKNOWN_OPTION).
+function makeRateLimitHandler(msgKey) {
+    return function rateLimitHandler(req, res, next, options) {
+        const retryAfter = Math.ceil(options.windowMs / 1000 / 60);
+        res.set('Retry-After', String(retryAfter * 60));
+        res.status(options.statusCode).json({
+            error: i18n.t(msgKey, getLang(req)),
+            retryAfterMinutes: retryAfter
+        });
+    };
 }
 
 const authLimiter = rateLimit({
@@ -31,8 +38,7 @@ const authLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('auth'),
-    message: { error: 'Too many failed attempts, please try again later' },
-    handler: rateLimitHandler
+    handler: makeRateLimitHandler('rate_limit_auth')
 });
 
 const registerLimiter = rateLimit({
@@ -41,8 +47,7 @@ const registerLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('reg'),
-    message: { error: 'Too many registrations, please try again later' },
-    handler: rateLimitHandler
+    handler: makeRateLimitHandler('rate_limit_register')
 });
 
 const suggestLimiter = rateLimit({
@@ -51,8 +56,7 @@ const suggestLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('suggest'),
-    message: { error: 'Too many suggestions, please try again later' },
-    handler: rateLimitHandler
+    handler: makeRateLimitHandler('rate_limit_suggest')
 });
 
 const apiLimiter = rateLimit({
@@ -61,8 +65,7 @@ const apiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('api'),
-    message: { error: 'Too many requests, please slow down' },
-    handler: rateLimitHandler,
+    handler: makeRateLimitHandler('rate_limit_generic'),
      // Mounted at /api, so req.path is /csrf rather than /api/csrf.
      skip: (req) => req.path === '/health' || req.path === '/csrf'
 });

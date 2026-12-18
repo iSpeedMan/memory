@@ -1,19 +1,21 @@
 const express = require('express');
 const db = require('../db');
+const i18n = require('../public/js/i18n.js');
+const { getLang } = require('../middleware/auth');
 const router = express.Router();
 
 function requireAuth(req, res, next) {
-    if (!req.session || !req.session.userId) return res.status(401).json({ error: 'Not authorized' });
+    if (!req.session || !req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
     next();
 }
 
 router.post('/:id/claim', requireAuth, (req, res) => {
     const annId = parseInt(req.params.id, 10);
     const userId = req.session.userId;
-    if (!Number.isFinite(annId) || annId <= 0) return res.status(400).json({ error: 'invalid id' });
+    if (!Number.isFinite(annId) || annId <= 0) return res.status(400).json({ error: i18n.t('invalid_id', getLang(req)) });
 
     db.get('SELECT id, coins_reward FROM server_announcements WHERE id = ?', [annId], (err, ann) => {
-        if (err || !ann) return res.status(404).json({ error: 'not found' });
+        if (err || !ann) return res.status(404).json({ error: i18n.t('not_found', getLang(req)) });
         const reward = ann.coins_reward || 0;
         if (reward <= 0) return res.json({ ok: true, coins: 0, alreadyClaimed: false });
 
@@ -41,7 +43,7 @@ router.post('/:id/claim', requireAuth, (req, res) => {
                 });
             } catch (_) {}
             res.json({ ok: true, coins: reward, alreadyClaimed: false, newBalance: result.newBalance });
-        }).catch(() => res.status(500).json({ error: 'db error' }));
+        }).catch(() => res.status(500).json({ error: i18n.t('database_error', getLang(req)) }));
     });
 });
 

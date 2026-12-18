@@ -1,0 +1,60 @@
+/* Metro Memory — offline page styles (CSP-clean: вынесено из offline.html) */
+:root { --accent: #1ba1e2; --bg: #000; --text: #fff; --dim: #888; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    text-align: center;
+    padding: 2rem;
+}
+.container { max-width: 480px; }
+.icon { font-size: 4rem; margin-bottom: 1.5rem; display: block; }
+h1 {
+    font-size: 2.5rem;
+    font-weight: 300;
+    letter-spacing: -1px;
+    text-transform: lowercase;
+    color: var(--text);
+    margin-bottom: 0.5rem;
+}
+.accent { color: var(--accent); }
+p {
+    color: var(--dim);
+    font-size: 1rem;
+    line-height: 1.6;
+    margin: 1rem 0;
+}
+.btn {
+    display: inline-block;
+    margin-top: 1.5rem;
+    padding: 0.75rem 2rem;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    font-size: 1rem;
+    font-family: inherit;
+    cursor: pointer;
+    text-transform: lowercase;
+    letter-spacing: 0.5px;
+    transition: opacity 0.15s;
+}
+.btn:hover { opacity: 0.85; }
+.btn[disabled] { opacity: 0.6; cursor: default; }
+.status {
+    margin-top: 1.5rem;
+    font-size: 0.85rem;
+    color: var(--dim);
+}
+.dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #e74c3c;
+    margin-right: 6px;
+    vertical-align: middle;
+}

@@ -74,7 +74,12 @@ function initWebSocket(io) {
 
     io.on('connection', (socket) => {
         const session = socket.request.session;
-        if (!session || !session.userId) return;
+        if (!session || !session.userId) {
+            // Неаутентифицированный сокет не должен оставаться висеть:
+            // он расходует память/фд и получает широковещательные события.
+            socket.disconnect(true);
+            return;
+        }
         if (connectedSockets.size >= MAX_CONNECTED_SOCKETS) {
             logger.warn({ userId: session.userId }, 'Connection limit reached, disconnecting socket');
             socket.disconnect(true);

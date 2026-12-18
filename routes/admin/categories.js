@@ -91,7 +91,7 @@ router.post('/categories/with-images', isAdmin, catImageUpload.array('images', 3
     }
     if (files.some(file => !validateImageFile(file, Object.keys(MIME_EXT)))) {
         cleanupFiles(files);
-        return res.status(400).json({ error: 'invalid_image' });
+        return res.status(400).json({ error: i18n.t('invalid_image', lang) });
     }
     if (files.length < 9 || files.length > 32) {
         return res.status(400).json({ error: i18n.t('exactly_18_emojis', lang) });
@@ -118,7 +118,7 @@ router.put('/categories/:id/images', isAdmin, catImageUpload.array('images', 32)
     }
     if (newFiles.some(file => !validateImageFile(file, Object.keys(MIME_EXT)))) {
         cleanupFiles(newFiles);
-        return res.status(400).json({ error: 'invalid_image' });
+        return res.status(400).json({ error: i18n.t('invalid_image', lang) });
     }
 
     let keptPaths = [];
@@ -203,7 +203,7 @@ router.get('/custom-categories', isAdmin, async (req, res) => {
             res.json(d);
         });
     } catch (e) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(500).json({ error: i18n.t('server_error', getLang(req)) });
     }
 });
 

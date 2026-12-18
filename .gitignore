@@ -1,12 +1,44 @@
+# --- Secrets / environment ---
 .env
-.replit
+.env.*
+!.env.sample
+
+# --- Databases ---
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.sqlite-journal
 sessions.sqlite
-backups/
-.agents/
-node_modules/
-attached_assets/
-public/uploads/*
+
+# --- Build artifacts ---
 dist/
+
+# --- User uploads (runtime content) ---
+public/uploads/*
+
+# --- Dependencies / caches / coverage ---
+node_modules/
+coverage/
+
+# --- Backups / dumps ---
+backups/
+dump.rdb
+*.sql.gz
+
+# --- Logs ---
+*.log
+npm-debug.log*
+
+# --- Temp / editor / OS junk ---
+*.tmp
+*.swp
+.replit
+.agents/
+attached_assets/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Local credentials (never commit) ---
+admin_pass.txt
+*_pass.txt

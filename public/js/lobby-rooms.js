@@ -76,7 +76,7 @@ function makeSearchableSelect(selectEl, { showFavs = false } = {}) {
     function buildItem(o, isFav, isActive) {
         const canFav = showFavs && !_SS_NO_FAV.has(o.value);
         const starHtml = canFav
-            ? `<button class="ss-star${isFav ? ' ss-star-on' : ''}" data-fav="${esc(o.value)}" tabindex="-1" title="${isFav ? 'Убрать из избранного' : 'В избранное'}">${isFav ? '★' : '☆'}</button>`
+            ? `<button class="ss-star${isFav ? ' ss-star-on' : ''}" data-fav="${esc(o.value)}" tabindex="-1" title="${isFav ? window.escHtml(window.t('fav_remove')) : window.escHtml(window.t('fav_add'))}">${isFav ? '★' : '☆'}</button>`
             : '';
         return `<div class="ss-item${isActive ? ' ss-active' : ''}" data-val="${esc(o.value)}">`
              + `<span class="ss-item-label">${esc(o.textContent)}</span>${starHtml}</div>`;
@@ -196,9 +196,13 @@ window.loadCategories = async function() {
             const rawRandom = emojisArray[Math.floor(Math.random() * emojisArray.length)];
             const isImgCat = rawRandom && (rawRandom.startsWith('/uploads/') || rawRandom.startsWith('http://') || rawRandom.startsWith('https://'));
             const randomEmoji = isImgCat ? (cat.repr_emoji || '🖼️') : rawRandom;
-            const translatedName = window.currentLang === 'en'
-                ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1)
-                : cat.display_name;
+            const translatedName = window.categoryName
+                ? window.categoryName(cat.key_name, window.currentLang === 'en'
+                    ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1)
+                    : cat.display_name)
+                : (window.currentLang === 'en'
+                    ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1)
+                    : cat.display_name);
             const displayTitle = `${randomEmoji} ${translatedName}`;
             window.categoryDisplayNames[cat.key_name] = displayTitle;
             appendOption(roomCatSelect, cat.key_name, displayTitle);

@@ -12,6 +12,55 @@ window.escHtml = function(str) {
     return String(str).replace(/[&<>"']/g, m => map[m]);
 };
 
+// Глобальный тост (в стиле achievement-toast). Раньше каждый модуль
+// проверял typeof window.showToast === 'function' и молча пропускал
+// уведомления — теперь он есть всегда, эмодзи передаётся в тексте.
+window.showToast = function(text, type) {
+    const toast = document.createElement('div');
+    toast.className = 'achievement-toast shop-toast' + (type === 'error' ? ' shop-toast-error' : '');
+    toast.innerHTML = `<div class="achievement-toast-body"><div class="achievement-toast-name">${window.escHtml(text)}</div></div>`;
+    document.body.appendChild(toast);
+    const hide = () => {
+        toast.classList.add('toast-out');
+        setTimeout(() => { if (toast.parentNode) toast.remove(); }, 520);
+    };
+    const timer = setTimeout(hide, 3200);
+    toast.addEventListener('click', () => { clearTimeout(timer); hide(); });
+};
+
+// Перевод «если есть ключ, иначе null» — для динамических данных
+// (категории, титулы, товары магазина), у которых есть фолбэк в БД.
+window.tOpt = function(key) {
+    const dict = window.translations && (window.translations[window.currentLang] || window.translations.en);
+    if (!dict) return null;
+    const val = dict[key];
+    return (typeof val === 'string' && val !== key) ? val : null;
+};
+
+// Имя категории: ключ cat_<key_name> из словаря, иначе display_name из БД
+// (админские категории останутся на языке, указанном админом).
+window.categoryName = function(key, fallback) {
+    if (!key) return fallback || '';
+    return window.tOpt('cat_' + key) || fallback || key;
+};
+
+// Название товара магазина: словарь перекрывает старые сеяные записи,
+// у которых name только на одном языке.
+window.itemName = function(item) {
+    if (!item) return '';
+    const pd = item.preview_data || {};
+    const lang = window.currentLang === 'ru' ? 'ru' : 'en';
+    return pd['name_' + lang] || window.tOpt('shop_' + item.item_key) || pd.name_ru || pd.name_en || item.name || '';
+};
+
+// Подпись титула: словарь shop_title_<item_key> (тот же ключ, что и имя
+// товара в магазине), иначе label из БД. Пустой label = титула нет —
+// ничего не показываем (а не имя товара title_none).
+window.titleName = function(key, label) {
+    if (!key || !label) return label || '';
+    return window.tOpt('shop_title_' + key) || label;
+};
+
 window._csrfToken = null;
 
 window.fetchCsrfToken = async function() {

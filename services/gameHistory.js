@@ -86,4 +86,46 @@ function getUserBotStats(userId, callback) {
     );
 }
 
-module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats };
+/**
+ * Расширенная статистика: лучшее комбо, любимая категория и winrate
+ * по каждой категории (все игры — и с ботом, и PvP).
+ */
+function getUserExtendedStats(userId, callback) {
+    db.all(
+        `SELECT
+            category,
+            COUNT(*) AS total,
+            SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END) AS wins,
+            SUM(CASE WHEN winner_id IS NULL THEN 1 ELSE 0 END) AS draws,
+            MAX(max_combo) AS bestCombo
+         FROM game_history
+         WHERE player1_id = ? OR player2_id = ?
+         GROUP BY category
+         ORDER BY total DESC`,
+        [userId, userId, userId],
+        (err, rows) => {
+            if (err) return callback(err);
+            // Красивое имя категории (display_name) с фолбэком на ключ —
+            // в game_history лежит key_name из room.category
+            db.all('SELECT key_name, display_name FROM categories', [], (err2, cats) => {
+                const nameMap = new Map((cats || []).map(c => [c.key_name, c.display_name]));
+                const categories = (rows || []).map(r => ({
+                    category_key: r.category,
+                    category: nameMap.get(r.category) || r.category,
+                    total: r.total || 0,
+                    wins: r.wins || 0,
+                    draws: r.draws || 0
+                }));
+                const bestCombo = (rows || []).reduce((m, r) => {
+                    const c = Number(r.bestCombo) || 0;
+                    return c > m ? c : m;
+                }, 0);
+                const favoriteCategory = categories.length ? categories[0].category : null;
+                const favoriteCategoryKey = categories.length ? categories[0].category_key : null;
+                callback(null, { bestCombo, favoriteCategory, favoriteCategoryKey, categories });
+            });
+        }
+    );
+}
+
+module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats };

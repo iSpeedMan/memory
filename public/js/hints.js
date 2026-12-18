@@ -162,7 +162,7 @@ window.socket.on('hintError', (data) => {
         ? (window.t ? window.t('hint_not_enough_coins') : 'Not enough Memcoin!')
         : data.reason === 'limit_reached'
             ? (window.t ? window.t('hint_limit_reached') : 'Hint limit reached!')
-            : 'Hint unavailable';
+            : (window.t ? window.t('hint_no_cards') : 'Hint unavailable');
     _updateHintButtons();
     if (typeof window.showToast === 'function') window.showToast(msg);
 });

@@ -50,7 +50,7 @@ async function loadCustomCats() {
                     <b>${reprIcon} ${window.escHtml(cat.display_name)}</b>
                     <small class="text-dim"> (${window.escHtml(cat.key_name)})</small>
                     <span class="custom-cat-status ${statusClass}">${statusText}</span>
-                    <br><small class="text-dim">by <b>${window.escHtml(cat.username || '?')}</b></small>
+                    <br><small class="text-dim">${window.t('custom_cat_by').replace('{0}', window.escHtml(cat.username || '?'))}</small>
                     <br>${previewHtml}
                 </div>
                 <div class="metro-btn-group custom-cat-mod-actions">

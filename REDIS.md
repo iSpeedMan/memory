@@ -13,7 +13,9 @@
 | **Бот-трекер** | In-memory (не работает на N инстансах) | Redis Hash: точный счётчик на всех нодах, TTL 5 мин |
 | **Список пользователей** | Запрос к БД на каждый запрос | Redis: кэш 30 сек |
 | **ServerInfo / Announcements** | Загружаются из БД при каждом старте | Redis: быстрый холодный старт, синхронно между нодами |
-| **Rate limiting** | In-memory (не работает на N инстансах) | Redis: точный счётчик на всех нодах |
+| **Rate limiting (HTTP)** | In-memory (не работает на N инстансах) | Redis: точный счётчик на всех нодах |
+| **Rate limiting (WS, клики, кулдауны)** | In-memory Map (не работает на N инстансах) | Redis: INCR + PEXPIRE, общий для всех нод |
+| **Флаг «игрок в игре»** | In-memory Set (только текущий инстанс) | Redis Set: друзья видят статус независимо от инстанса |
 | **Socket.IO** | In-memory adapter (только 1 инстанс) | Redis adapter: горизонтальное масштабирование |
 
 ---
@@ -31,7 +33,9 @@ Redis недоступен
 [История чата]      → in-memory Map (до рестарта)
 [Бот-трекер]        → in-memory Map
 [Список юзеров]     → прямой запрос к БД
-[Rate limit]        → express-rate-limit (in-memory)
+[Rate limit HTTP]   → express-rate-limit (in-memory)
+[Rate limit WS]     → in-memory Map (utils/rateStore.js)
+[Флаг «в игре»]     → in-memory Set (services/friendNotifier.js)
 [Socket.IO]         → default in-memory adapter (1 инстанс)
 ```
 
@@ -44,19 +48,23 @@ Redis недоступен
 ## Пространство имён ключей
 
 ```
-metro:sess:{sessionId}         — сессии пользователей          (TTL 86400 сек)
-metro:lb:{category}            — кэш leaderboard               (TTL 30 сек)
-metro:chat:{roomId}            — история чата лобби            (TTL 86400 сек)
-metro:chat:{roomId}            — история чата игровой комнаты  (TTL 3600 сек)
-metro:api:{route}:{params}     — двухуровневый API-кэш         (TTL зависит от маршрута)
-metro:bot:{userId}             — состояние бот-трекера         (TTL 300 сек, авто)
-metro:users:list               — список пользователей лобби    (TTL 30 сек)
-metro:server:info              — serverInfo (объявления)        (без TTL, обновляется при изменении)
-metro:server:announcements     — текст объявлений              (без TTL, обновляется при изменении)
-metro:rl:auth:{ip}             — rate limit (вход)
-metro:rl:reg:{ip}              — rate limit (регистрация)
-metro:rl:suggest:{ip}          — rate limit (предложения)
+metro:sess:{sessionId}          — сессии пользователей (connect-redis)   (TTL 86400 сек)
+metro:api:{route}:{params}      — двухуровневый API-кэш                  (TTL зависит от маршрута)
+metro:lb:v2:{category}          — кэш leaderboard (v2)                   (TTL 30 сек)
+metro:chat:{roomId}             — история чата лобби                     (TTL 86400 сек)
+metro:chat:{roomId}             — история чата игровой комнаты           (TTL 3600 сек)
+metro:bot:{userId}              — состояние бот-трекера (Hash)           (TTL 300 сек, авто)
+metro:users:list                — список пользователей лобби             (TTL 30 сек)
+metro:server:info               — serverInfo (объявления)                (без TTL, обновляется при изменении)
+metro:server:announcements      — текст объявлений                       (без TTL, обновляется при изменении)
+metro:ingame                    — Set «игрок сейчас в игре» (sAdd/sRem)  (без TTL; чистится при выходе из игры)
+metro:rl:{auth|reg|suggest|api}:{ip} — HTTP rate-limit (rate-limit-redis) (TTL = окно лимитера)
+metro:rs:{ns}:{id}              — WS-события, клики, кулдауны (rateStore) (TTL = окно, PEXPIRE в мс)
 ```
+
+Пространства `ns` для `metro:rs:`: `click` (троттлинг кликов по картам: 10 кликов/1 сек — burst),
+`createRoom`, `joinRoom`, `spectateRoom` (кулдауны комнат, max=1), `dm` (кулдаун личных сообщений),
+`wsrl` (троттлинг WebSocket-событий, id = `userId:event`).
 
 Все ключи с префиксом `metro:` — можно безопасно запустить `FLUSHDB` без риска сломать другие приложения на том же Redis-сервере (при использовании отдельной БД, см. ниже).
 
@@ -81,10 +89,35 @@ metro:rl:suggest:{ip}          — rate limit (предложения)
 ### Бот-трекер (services/botTracker.js)
 
 Использует Redis Hash (`HSET / HGET / HEXPIRE`) для хранения:
-- `unfinished` — количество незавершённых партий с ботом
+- `unfinished` — количество незакончённых партий с ботом
 - `blockedUntil` — timestamp блокировки (если превышен лимит)
 
 TTL 5 минут автоматически очищает записи неактивных пользователей.
+
+### Rate limiting — два слоя
+
+**Слой 1 — HTTP-запросы (middleware/rateLimit.js).** Классический `express-rate-limit`
+с магазином `rate-limit-redis` (префикс `metro:rl:`):
+
+| Лимитер | Окно | Лимит | Примечание |
+|---|---|---|---|
+| `authLimiter` | 15 мин | 20 | только неудачные попытки (`skipSuccessfulRequests`) |
+| `registerLimiter` | 1 час | 5 | |
+| `suggestLimiter` | 1 час | 5 | |
+| `apiLimiter` | 1 мин | 120 | `/api/health` и `/api/csrf` пропускаются |
+
+Тексты ошибок локализованы: сообщения выдаёт фабрика `makeRateLimitHandler(msgKey)`
+(перевод замыкается в обработчике — кастомные опции в `express-rate-limit` запрещены,
+`ERR_ERL_UNKNOWN_OPTION`).
+
+**Слой 2 — WebSocket и игровые действия (utils/rateStore.js).** Универсальный стор
+`hit(namespace, id, windowMs, max)`: фиксированное окно, `max=1` — классический кулдаун.
+Ключ `metro:rs:{ns}:{id}`, на первом обращении в окне — `INCR` + **`PEXPIRE` (миллисекунды)**.
+
+Почему `PEXPIRE`, а не `EXPIRE`: `EXPIRE` округляет до целых секунд, и окно в 300 мс
+превращалось в 1 секунду — второй клик по карте «съедался» и требовалось повторное
+нажатие. Сейчас троттлинг кликов — burst **10 кликов / 1 сек**, что покрывает быстрые
+двойные клики без потери отзывчивости.
 
 ---
 
@@ -297,8 +330,15 @@ Metro Memory running on port 5000
 
 ```bash
 curl http://localhost:5000/health
-# → {"status":"ok","uptime":5,"redis":"disabled"}
+# → {"status":"ok","uptime":5,"timestamp":1766000000000,"redis":"disabled"}
 ```
+
+Поле `redis` принимает три значения:
+- `connected` — Redis активен;
+- `degraded (fallback active)` — `REDIS_URL` задан, но соединения нет (работа продолжается в памяти);
+- `disabled` — `REDIS_URL` не задан.
+
+Есть также `/ready` — готовность БД (503, пока база инициализируется).
 
 ### 4. Откройте Swagger UI
 
@@ -315,8 +355,8 @@ redis-cli KEYS "metro:*"
 # Количество активных сессий
 redis-cli KEYS "metro:sess:*" | wc -l
 
-# Посмотреть кэш leaderboard
-redis-cli GET "metro:lb:all"
+# Посмотреть кэш leaderboard (категория "all")
+redis-cli GET "metro:lb:v2:all"
 
 # Состояние бот-трекера конкретного пользователя
 redis-cli HGETALL "metro:bot:42"
@@ -327,6 +367,15 @@ redis-cli GET "metro:users:list"
 # ServerInfo / Announcements
 redis-cli GET "metro:server:info"
 redis-cli GET "metro:server:announcements"
+
+# Флаги «игрок сейчас в игре»
+redis-cli SMEMBERS "metro:ingame"
+
+# Счётчики rateStore (клики, кулдауны комнат, WS-события)
+redis-cli --scan --pattern "metro:rs:*"
+
+# Счётчики HTTP rate-limit
+redis-cli --scan --pattern "metro:rl:*"
 
 # Мониторинг команд в реальном времени
 redis-cli MONITOR

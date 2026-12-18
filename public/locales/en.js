@@ -106,6 +106,8 @@
         daily_claim_btn: "Claim Reward", daily_tomorrow_label: "Tomorrow:",
         daily_day_label: "Day", daily_streak_label: "Streak:",
         daily_streak_day_one: "day", daily_streak_day_few: "days", daily_streak_day_many: "days",
+        quest_title: "Daily Quests",
+        stat_general_title: "Overall", stat_best_combo: "Best Combo", stat_fav_category: "Favorite Category", stat_cat_title: "By Category",
         card: "Card",
         hint_reveal_one: "💡 Card", hint_reveal_pair: "🔍 Pair", hint_extra_turn: "🔄 Turn",
         hint_not_enough_coins: "Not enough Memcoin!", hint_limit_reached: "Hint limit reached!",
@@ -179,7 +181,57 @@
         admin_shop_bg_upload: "🖼️ Upload background:", admin_shop_bg_pick: "Choose file",
         admin_shop_bg_hint: "PNG/JPG/WebP, max 2MB", admin_shop_bg_ok: "✅ Uploaded:",
         admin_shop_bg_err: "Image upload error", admin_shop_bg_size_err: "File too large (max 2MB)",
-        admin_shop_save: "💾 Save", admin_shop_cancel: "✕ Cancel", admin_tab_shop: "🛍️ Shop"
+        admin_shop_save: "💾 Save", admin_shop_cancel: "✕ Cancel", admin_tab_shop: "🛍️ Shop",
+
+        /* ── Multilingual: server errors and dynamic data ── */
+        rate_limit_auth: "Too many failed attempts, please try again later",
+        rate_limit_register: "Too many registrations, please try again later",
+        rate_limit_suggest: "Too many suggestions, please try again later",
+        rate_limit_generic: "Too many requests, please slow down",
+        csrf_invalid: "Your session expired, please refresh the page (F5)",
+        access_denied: "Access denied",
+        not_found: "Not found",
+        hint_no_cards: "Hint unavailable: all cards are already revealed",
+        daily_claim_toast: "Daily bonus: +{0} MC! Streak: {1} days",
+        generic_error: "Error", admin_save_error: "Error saving",
+        /* categories (cat_<key_name>; admin categories fall back to display_name) */
+        cat_animals: "Animals", cat_objects: "Objects", cat_food: "Food", cat_clocks: "Clocks",
+        cat_transport: "Transport", cat_smails: "Smileys", cat_stars: "Stars", cat_hearts: "Hearts",
+        /* titles: both the badge label and the shop item name */
+        shop_title_none: "None", shop_title_veteran: "Veteran", shop_title_master: "Master",
+        shop_title_legend: "Legend", shop_title_king: "Metro King", shop_title_trailblazer: "Trailblazer",
+        /* names of legacy seeded shop items (shop_<item_key>) */
+        shop_bg_grid: "Cyber Grid", shop_bg_forest: "Forest Dark",
+        shop_color_blue: "Classic Blue", shop_color_purple: "Royal Purple",
+        shop_color_green: "Emerald", shop_color_red: "Crimson", shop_color_gold: "Gold",
+        shop_color_cyan: "Neon Cyan",
+        shop_frame_none: "None", shop_frame_silver: "Silver Ring", shop_frame_gold: "Gold Ring",
+        shop_frame_neon: "Neon Glow", shop_frame_champion: "Champion",
+        /* ── Frontend audit: remaining hardcoded strings ── */
+        fav_add: "Add to favorites", fav_remove: "Remove from favorites",
+        status_in_game: "in game", status_online: "online", status_offline: "offline",
+        btn_back: "Back",
+        shop_lp_label: "👁️ Preview", shop_lp_pairs: "pairs color", shop_lp_player: "Player",
+        custom_cat_by: "by <b>{0}</b>",
+        admin_shop_symbol: "Symbol", admin_shop_symbol_hint: "emoji on card back",
+        admin_shop_no_gradient: "(no gradient)", admin_shop_title_text: "Title text",
+        admin_shop_frame_none: "— No frame", admin_shop_frame_silver: "⬜ Silver",
+        admin_shop_frame_gold: "🟨 Gold", admin_shop_frame_neon: "🟦 Neon",
+        admin_shop_frame_champion: "🟣 Champion", admin_shop_frame_ember: "🟠 Ember",
+        admin_shop_frame: "Frame", admin_shop_preview: "Preview",
+        admin_shop_active: "Active", admin_shop_upload: "📤 Upload",
+        combo_label: "COMBO", shop_title: "🛍️ Shop",
+        daily_reward_title: "☀️ Daily reward",
+        daily_base_reward_lbl: "Base reward (day 1, MC)",
+        daily_reward_formula: "Day N = base × min(N, 50). Max: base × 50",
+        pregame_games_lbl: "games", pregame_winrate_lbl: "win rate",
+        admin_panel_title: "Admin panel", leaderboard_title: "Leaderboard",
+        toggle_sound: "Toggle sound",
+        game_rooms_aria: "Game rooms", game_board_aria: "Game board", board_aria: "Memory card board",
+        hint_count_title: "Hints remaining", shop_sort_aria: "Shop sorting",
+        pub_profile_aria: "Player profile",
+        room_closed: "Room closed", kicked: "You were kicked from the room",
+        invalid_image: "Invalid image"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_en = data; }

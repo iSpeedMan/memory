@@ -16,55 +16,53 @@ jest.mock('../../websocket/chatHandlers',       () => ({ cleanChatHistory: jest.
 
 const { throttleCardClick, clearThrottleInterval } = require('../../services/gameLogic');
 
+// throttleCardClick now goes through the shared Redis-backed rate store
+// (utils/rateStore). In tests Redis is unavailable, so the in-memory fallback
+// is exercised; the window is real time (10 clicks per 1 s, fixed window).
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 afterAll(() => clearThrottleInterval());
 
 describe('throttleCardClick', () => {
-    test('allows the first click for a new user', () => {
-        expect(throttleCardClick('user-new-1', Date.now())).toBe(true);
+    test('allows the first click for a new user', async () => {
+        expect(await throttleCardClick('user-new-1')).toBe(true);
     });
 
-    test('blocks a second click within 300 ms', () => {
-        const now = Date.now();
-        throttleCardClick('user-rapid', now);
-        expect(throttleCardClick('user-rapid', now + 100)).toBe(false);
-        expect(throttleCardClick('user-rapid', now + 299)).toBe(false);
+    test('allows a quick pair flip, blocks only flooding', async () => {
+        // Переворот второй карты пары должен проходить с первого нажатия:
+        // до 10 кликов в окне разрешены, блокируется только флуд.
+        expect(await throttleCardClick('user-pair')).toBe(true);
+        expect(await throttleCardClick('user-pair')).toBe(true);
+        expect(await throttleCardClick('user-pair')).toBe(true);
+        for (let i = 0; i < 7; i++) {
+            expect(await throttleCardClick('user-pair')).toBe(true);
+        }
+        // 11-й и 12-й клик в том же окне — заблокированы
+        expect(await throttleCardClick('user-pair')).toBe(false);
+        expect(await throttleCardClick('user-pair')).toBe(false);
     });
 
-    test('allows a click after exactly 300 ms have elapsed', () => {
-        const now = Date.now();
-        throttleCardClick('user-cooldown', now);
-        expect(throttleCardClick('user-cooldown', now + 300)).toBe(true);
+    test('recovers after the 1 s window elapses', async () => {
+        expect(await throttleCardClick('user-wait')).toBe(true);
+        for (let i = 0; i < 9; i++) await throttleCardClick('user-wait');
+        expect(await throttleCardClick('user-wait')).toBe(false);
+        await sleep(1010);
+        expect(await throttleCardClick('user-wait')).toBe(true);
     });
 
-    test('allows a click well after the cooldown', () => {
-        const now = Date.now();
-        throttleCardClick('user-wait', now);
-        expect(throttleCardClick('user-wait', now + 500)).toBe(true);
+    test('tracks different users independently', async () => {
+        expect(await throttleCardClick('user-a')).toBe(true);
+        expect(await throttleCardClick('user-b')).toBe(true);
+        for (let i = 0; i < 9; i++) {
+            await throttleCardClick('user-a');
+            await throttleCardClick('user-b');
+        }
+        expect(await throttleCardClick('user-a')).toBe(false);
+        expect(await throttleCardClick('user-b')).toBe(false);
     });
 
-    test('tracks different users independently', () => {
-        const now = Date.now();
-        throttleCardClick('user-a', now);
-        throttleCardClick('user-b', now);
-        // Both are throttled independently
-        expect(throttleCardClick('user-a', now + 50)).toBe(false);
-        expect(throttleCardClick('user-b', now + 50)).toBe(false);
-        // But both recover after cooldown
-        expect(throttleCardClick('user-a', now + 350)).toBe(true);
-        expect(throttleCardClick('user-b', now + 350)).toBe(true);
-    });
-
-    test('resets timestamp on each allowed click', () => {
-        const t0 = Date.now();
-        throttleCardClick('user-reset', t0);
-        // After cooldown, second click is allowed and resets the timer
-        throttleCardClick('user-reset', t0 + 400);
-        // Now another rapid click should be blocked again
-        expect(throttleCardClick('user-reset', t0 + 450)).toBe(false);
-    });
-
-    test('accepts string and numeric user IDs', () => {
-        expect(throttleCardClick('string-id', Date.now())).toBe(true);
-        expect(throttleCardClick(999, Date.now())).toBe(true);
+    test('accepts string and numeric user IDs', async () => {
+        expect(await throttleCardClick('string-id')).toBe(true);
+        expect(await throttleCardClick(999)).toBe(true);
     });
 });

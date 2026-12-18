@@ -40,7 +40,7 @@ const JS_ENTRIES = [
     { dir: jsDir, file: 'lobby-shop.js' },
 ];
 
-const STATIC_FILES = ['sw.js', 'manifest.json', 'offline.html'];
+const STATIC_FILES = ['sw.js', 'manifest.json', 'offline.html', 'offline.css', 'offline.js'];
 const STATIC_DIRS  = ['icons', 'sounds'];
 
 function copyDir(src, dest) {

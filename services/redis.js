@@ -106,6 +106,10 @@ class RedisManager {
         return this._exec(c => c.expire(key, seconds));
     }
 
+    async pExpire(key, milliseconds) {
+        return this._exec(c => c.pExpire(key, milliseconds));
+    }
+
     async exists(key) {
         return this._exec(c => c.exists(key));
     }
@@ -152,6 +156,21 @@ class RedisManager {
 
     async lTrim(key, start, stop) {
         return this._exec(c => c.lTrim(key, start, stop));
+    }
+
+    // ── Set operations (кросс-инстансовые флаги, например "игрок в игре") ─────
+
+    async sAdd(key, ...members) {
+        return this._exec(c => c.sAdd(key, members));
+    }
+
+    async sRem(key, ...members) {
+        return this._exec(c => c.sRem(key, members));
+    }
+
+    async sIsMember(key, member) {
+        const result = await this._exec(c => c.sIsMember(key, member));
+        return result === true || result === 1;
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────

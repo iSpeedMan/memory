@@ -1,10 +1,14 @@
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE_NAME = `memory-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
-// Минимальный pre-cache: только критичный app shell (не JS — он в бандле)
+// Минимальный pre-cache: только критичный app shell (не JS — он в бандле).
+// offline.css/offline.js нужны офлайн-странице: она под строгим CSP и не
+// может выполнять inline-код, поэтому стили и логика — отдельными файлами.
 const PRECACHE_ASSETS = [
     '/offline.html',
+    '/offline.css',
+    '/offline.js',
     '/manifest.json',
     '/icons/favicon-192.png',
     '/icons/favicon-512.png',

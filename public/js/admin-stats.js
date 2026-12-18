@@ -74,7 +74,7 @@ if (saveHintSettingsBtn) {
                 setTimeout(() => savedMsg.classList.add('hidden'), 2500);
             }
         } catch (e) {
-            if (typeof window.showToast === 'function') window.showToast('Error saving');
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_save_error'));
         } finally {
             saveHintSettingsBtn.disabled = false;
         }
@@ -103,7 +103,7 @@ if (saveGameRewardsBtn) {
                 setTimeout(() => savedMsg.classList.add('hidden'), 2500);
             }
         } catch (e) {
-            if (typeof window.showToast === 'function') window.showToast('Error saving');
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_save_error'));
         } finally {
             saveGameRewardsBtn.disabled = false;
         }
@@ -148,7 +148,7 @@ if (saveAchievementRewardsBtn) {
                 setTimeout(() => savedMsg.classList.add('hidden'), 2500);
             }
         } catch (e) {
-            if (typeof window.showToast === 'function') window.showToast('Error saving');
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_save_error'));
         } finally {
             saveAchievementRewardsBtn.disabled = false;
         }
@@ -213,7 +213,7 @@ if (saveServerInfoBtn) {
             }
             loadAdminAnnouncements();
         } catch (e) {
-            if (typeof window.showToast === 'function') window.showToast('Error saving');
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_save_error'));
         } finally {
             saveServerInfoBtn.disabled = false;
         }

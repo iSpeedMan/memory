@@ -5,6 +5,7 @@ const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
 const { addGameResult } = require('./gameHistory');
 const { checkAndAward } = require('./achievementService');
+const questsService = require('./questsService');
 const { playBotTurn } = require('./botLogic');
 const { cleanChatHistory } = require('../websocket/chatHandlers');
 const coinsService = require('./coinsService');
@@ -15,8 +16,7 @@ const friendNotifier = require('./friendNotifier');
 const BASE_POINTS = 2;
 const PROCESSING_SAFETY_MS = 2000;
 
-const cardClickThrottle = new Map();
-const THROTTLE_TTL_MS = 30000;
+const { hit, clearRateStoreTimer } = require('../utils/rateStore');
 
 let leaderboardDebounceTimer = null;
 function debouncedInvalidateLeaderboard(io) {
@@ -103,6 +103,11 @@ function handleMatch(io, room, roomId, playerId, i1, i2) {
     room.openedCards = [];
 
     if (comboCount > (room.maxCombo || 0)) room.maxCombo = comboCount;
+    // Персональный максимум комбо игрока — для ежедневных квестов
+    if (playerId !== 'bot_cpu') {
+        if (!room.playerMaxCombo) room.playerMaxCombo = {};
+        if (comboCount > (room.playerMaxCombo[playerId] || 0)) room.playerMaxCombo[playerId] = comboCount;
+    }
     if (multiplier > (room.maxComboMultiplier || 1)) room.maxComboMultiplier = multiplier;
 
     // BUG FIX: reset extraTurn flag on match — previously it persisted forever
@@ -241,6 +246,7 @@ function finishGame(io, room, roomId) {
                     isWinner, category, maxCombo, failedFlips, gridSize,
                     myScore: human.score, oppScore: bot.score, hintsUsed: humanHintsUsed
                 }, io);
+                questsService.updateProgress(human.id, { isWinner, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[human.id]) || 0 }, io);
             });
             const isDraw = human.score === bot.score;
             coinsService.awardCoins(human.id, isWinner ? winCoins : isDraw ? drawCoins : lossCoins, io, isWinner ? 'win' : isDraw ? 'draw' : 'loss');
@@ -260,6 +266,8 @@ function finishGame(io, room, roomId) {
                 if (err) return;
                 checkAndAward(p1.id, { isBotGame: false, isWinner: p1.score > p2.score, category, maxCombo, failedFlips, gridSize, myScore: p1.score, oppScore: p2.score, hintsUsed: p1HintsUsed }, io);
                 checkAndAward(p2.id, { isBotGame: false, isWinner: p2.score > p1.score, category, maxCombo, failedFlips, gridSize, myScore: p2.score, oppScore: p1.score, hintsUsed: p2HintsUsed }, io);
+                questsService.updateProgress(p1.id, { isWinner: p1.score > p2.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p1.id]) || 0 }, io);
+                questsService.updateProgress(p2.id, { isWinner: p2.score > p1.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p2.id]) || 0 }, io);
             });
             coinsService.awardCoins(p1.id, p1.score > p2.score ? winCoins : p1.score === p2.score ? drawCoins : lossCoins, io, p1.score > p2.score ? 'win' : p1.score === p2.score ? 'draw' : 'loss');
             coinsService.awardCoins(p2.id, p2.score > p1.score ? winCoins : p2.score === p1.score ? drawCoins : lossCoins, io, p2.score > p1.score ? 'win' : p2.score === p1.score ? 'draw' : 'loss');
@@ -276,10 +284,11 @@ function finishGame(io, room, roomId) {
 
     room.players.forEach(p => {
         if (p.id !== 'bot_cpu') {
-            db.get('SELECT username FROM users WHERE id = ?', [p.id], (err, row) => {
+            db.get('SELECT id, username FROM users WHERE id = ?', [p.id], (err, row) => {
                 const username = (!err && row) ? row.username : p.name;
-                db.run('INSERT INTO leaderboard (username, category, score) VALUES (?, ?, ?)',
-                    [username, category, p.score],
+                const userId = (!err && row) ? row.id : null;
+                db.run('INSERT INTO leaderboard (user_id, username, category, score) VALUES (?, ?, ?, ?)',
+                    [userId, username, category, p.score],
                     (e) => { if (e) logger.warn({ err: e }, 'leaderboard insert failed'); }
                 );
             });
@@ -304,22 +313,17 @@ function finishGame(io, room, roomId) {
     broadcastRoomsList(io);
 }
 
-function throttleCardClick(userId, now) {
-    const lastClick = cardClickThrottle.get(userId) || 0;
-    if (now - lastClick < 300) return false;
-    cardClickThrottle.set(userId, now);
-    return true;
+async function throttleCardClick(userId) {
+    // Антифлуд: до 10 кликов в секунду на игрока (счётчик в Redis, общий
+    // для инстансов; при недоступности — в памяти). Окно достаточно широкое,
+    // чтобы не мешать живой игре: быстрый переворот второй карты пары
+    // проходит за один клик. Логику ходов всё равно сторожит
+    // processCardFlip (processing, очередь хода, дубли карт).
+    return hit('click', String(userId), 1000, 10);
 }
 
-const throttleCleanupInterval = setInterval(() => {
-    const now = Date.now();
-    for (const [userId, timestamp] of cardClickThrottle) {
-        if (now - timestamp > THROTTLE_TTL_MS) cardClickThrottle.delete(userId);
-    }
-}, THROTTLE_TTL_MS);
-
 function clearThrottleInterval() {
-    clearInterval(throttleCleanupInterval);
+    clearRateStoreTimer();
     if (leaderboardDebounceTimer) {
         clearTimeout(leaderboardDebounceTimer);
         leaderboardDebounceTimer = null;

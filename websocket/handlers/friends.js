@@ -13,13 +13,14 @@ function notifyFriendsOfStatus(userId, isOnline) {
 }
 
 function setupFriendsHandlers(socket, session) {
-    socket.on('getFriendsOnlineStatus', () => {
-        if (!wsRateLimit(session.userId, 'getFriendsOnlineStatus', 3, 10000)) return;
+    socket.on('getFriendsOnlineStatus', async () => {
+        if (!(await wsRateLimit(session.userId, 'getFriendsOnlineStatus', 3, 10000))) return;
         const onlineUserIds = new Set([...connectedSockets.values()].map(v => v.userId));
-        getFriends(session.userId, (err, friends) => {
+        getFriends(session.userId, async (err, friends) => {
             if (err || !friends) return;
             const onlineIds = friends.filter(f => onlineUserIds.has(f.friend_id)).map(f => f.friend_id);
-            const inGameIds = onlineIds.filter(id => friendNotifier.isUserInGame(id));
+            const inGameFlags = await Promise.all(onlineIds.map(id => friendNotifier.isUserInGameAsync(id)));
+            const inGameIds = onlineIds.filter((_id, idx) => inGameFlags[idx]);
             socket.emit('friendsOnlineStatus', { onlineIds, inGameIds });
         });
     });

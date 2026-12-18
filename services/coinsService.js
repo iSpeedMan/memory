@@ -1,4 +1,6 @@
 const db = require('../db');
+const logger = require('../utils/logger');
+const { localDateString } = require('../utils/helpers');
 
 function getCoins(userId, cb) {
     db.get('SELECT coins FROM users WHERE id = ?', [userId], (err, row) => {
@@ -6,38 +8,46 @@ function getCoins(userId, cb) {
     });
 }
 
+// Начисление атомарно: UPDATE и чтение нового баланса выполняются в одной
+// транзакции, поэтому параллельные начисления не теряются и в событии
+// coinsUpdate уходит актуальный баланс.
 function awardCoins(userId, amount, io, reason) {
     if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) return;
-    db.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, userId], function(err) {
-        if (err) return;
-        db.get('SELECT coins FROM users WHERE id = ?', [userId], (err2, row) => {
-            if (err2 || !row) return;
-            if (io) io.to('user_' + userId).emit('coinsUpdate', { coins: row.coins, delta: amount, reason: reason || 'game' });
-        });
+    db.transaction(async (tx) => {
+        await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, userId]);
+        const row = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
+        return row ? (row.coins || 0) : 0;
+    }).then(balance => {
+        if (io) io.to('user_' + userId).emit('coinsUpdate', { coins: balance, delta: amount, reason: reason || 'game' });
+    }).catch(err => {
+        logger.warn({ err, userId, amount, reason }, 'awardCoins failed');
     });
 }
 
+// Списание атомарно: условие WHERE гарантирует, что баланс не уйдёт в минус
+// при параллельных списаниях; новый баланс читается внутри транзакции.
 function spendCoins(userId, amount, cb) {
     if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) {
         return cb(null, { ok: false, reason: 'invalid' });
     }
-    db.run(
-        'UPDATE users SET coins = coins - ? WHERE id = ? AND COALESCE(coins, 0) >= ?',
-        [amount, userId, amount],
-        function(err) {
-            if (err) return cb(err, { ok: false, reason: 'db_error' });
-            if (this.changes === 0) return cb(null, { ok: false, reason: 'not_enough' });
-            db.get('SELECT coins FROM users WHERE id = ?', [userId], (err2, row) => {
-                cb(null, { ok: true, newBalance: row ? (row.coins || 0) : 0 });
-            });
-        }
-    );
+    db.transaction(async (tx) => {
+        const update = await tx.run(
+            'UPDATE users SET coins = coins - ? WHERE id = ? AND COALESCE(coins, 0) >= ?',
+            [amount, userId, amount]
+        );
+        if (update.changes !== 1) return { ok: false, reason: 'not_enough' };
+        const row = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
+        return { ok: true, newBalance: row ? (row.coins || 0) : 0 };
+    }).then(result => cb(null, result))
+      .catch(err => cb(err, { ok: false, reason: 'db_error' }));
 }
 
 function checkAndAwardDailyBonus(userId, io, cb) {
     if (!userId || userId === 'bot_cpu') return cb && cb(false);
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    // Дата в часовом поясе приложения (APP_TIMEZONE), а не в UTC —
+    // «новый день» наступает в местную полночь.
+    const today = localDateString();
+    const yesterday = localDateString(new Date(Date.now() - 86400000));
     db.transaction(async (tx) => {
         const row = await tx.get('SELECT last_daily_bonus, daily_streak FROM users WHERE id = ?', [userId]);
         if (!row || row.last_daily_bonus === today) return { claimed: false };

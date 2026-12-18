@@ -7,7 +7,13 @@ window.loadAdminCategories = function(categories) {
     adminList.innerHTML = '';
     categories.forEach((cat, idx) => {
         if (cat.key_name === 'unicode') return;
-        const translatedName = window.currentLang === 'en' ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1) : cat.display_name;
+        const translatedName = window.categoryName
+            ? window.categoryName(cat.key_name, window.currentLang === 'en'
+                ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1)
+                : cat.display_name)
+            : (window.currentLang === 'en'
+                ? cat.key_name.charAt(0).toUpperCase() + cat.key_name.slice(1)
+                : cat.display_name);
         const emojisArray = (cat.emojis || '').split(',');
         const rawFirst = emojisArray[Math.floor(Math.random() * emojisArray.length)];
         const isImgCat = rawFirst && (rawFirst.startsWith('/uploads/') || rawFirst.startsWith('http'));

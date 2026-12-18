@@ -123,7 +123,8 @@ if (conf.dbType === 'sqlite') {
         });
 
         db.run(`CREATE TABLE IF NOT EXISTS leaderboard (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
+            username TEXT NOT NULL,
             category TEXT NOT NULL, score INTEGER NOT NULL, date DATETIME DEFAULT CURRENT_TIMESTAMP
         )`);
 
@@ -131,6 +132,16 @@ if (conf.dbType === 'sqlite') {
         db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_score ON leaderboard(score DESC)');
         db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_username ON leaderboard(username)');
         db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_category ON leaderboard(category)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_user ON leaderboard(user_id)');
+
+        // Idempotent upgrade: в старых базах у leaderboard нет user_id
+        db.all('PRAGMA table_info(leaderboard)', [], (err, cols) => {
+            if (err || !cols) return;
+            if (!cols.find(c => c.name === 'user_id')) {
+                db.run('ALTER TABLE leaderboard ADD COLUMN user_id INTEGER');
+                db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_user ON leaderboard(user_id)');
+            }
+        });
 
         db.run(`CREATE TABLE IF NOT EXISTS user_card_stats (
             user_id INTEGER, category TEXT, card_value INTEGER, matches INTEGER DEFAULT 1,
@@ -187,6 +198,15 @@ if (conf.dbType === 'sqlite') {
             UNIQUE(user_id, achievement_key)
         )`);
         db.run('CREATE INDEX IF NOT EXISTS idx_achievements_user ON user_achievements(user_id)');
+
+        db.run(`CREATE TABLE IF NOT EXISTS user_quests (
+            user_id INTEGER NOT NULL,
+            quest_date TEXT NOT NULL,
+            quest_key TEXT NOT NULL,
+            progress INTEGER NOT NULL DEFAULT 0,
+            claimed INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(user_id, quest_date, quest_key)
+        )`);
 
         db.run(`CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
         db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('server_info', '')`);
@@ -306,7 +326,10 @@ if (conf.dbType === 'sqlite') {
 
 } else if (conf.dbType === 'mysql') {
     const mysql = require('mysql2');
-    const pool = mysql.createPool({ ...conf.mysql, waitForConnections: true, connectionLimit: 10, queueLimit: 0 });
+    const pool = mysql.createPool({ ...conf.mysql, waitForConnections: true, connectionLimit: 10, queueLimit: 0,
+        // Даты как строки ('YYYY-MM-DD', 'YYYY-MM-DD HH:MM:SS') — тот же формат,
+        // что хранила SQLite: сравнения дат в коде остаются строковыми.
+        dateStrings: true });
 
     dbWrapper.run = function(sql, params, callback) {
         if (typeof params === 'function') { callback = params; params = []; }
@@ -384,12 +407,14 @@ if (conf.dbType === 'sqlite') {
     )`);
 
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS leaderboard (
-        id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(255) NOT NULL,
+        id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL,
+        username VARCHAR(255) NOT NULL,
         category VARCHAR(255) NOT NULL, score INT NOT NULL, date DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_leaderboard_cat_score (category, score DESC),
         INDEX idx_leaderboard_score (score DESC),
         INDEX idx_leaderboard_username (username),
-        INDEX idx_leaderboard_category (category)
+        INDEX idx_leaderboard_category (category),
+        INDEX idx_leaderboard_user (user_id)
     )`);
 
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS user_card_stats (
@@ -481,6 +506,15 @@ if (conf.dbType === 'sqlite') {
         INDEX idx_inv_user (user_id)
     )`);
 
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS user_quests (
+        user_id INT NOT NULL,
+        quest_date DATE NOT NULL,
+        quest_key VARCHAR(32) NOT NULL,
+        progress INT NOT NULL DEFAULT 0,
+        claimed TINYINT NOT NULL DEFAULT 0,
+        UNIQUE KEY unique_user_quest (user_id, quest_date, quest_key)
+    )`);
+
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS server_settings (
         \`key\` VARCHAR(128) PRIMARY KEY, value TEXT NOT NULL
     )`);
@@ -521,7 +555,8 @@ if (conf.dbType === 'sqlite') {
         ['categories', 'image_url', 'VARCHAR(500)'],
         ['categories', 'repr_emoji', 'VARCHAR(20)'],
         ['user_categories', 'image_url', 'VARCHAR(500)'],
-        ['user_categories', 'repr_emoji', 'VARCHAR(20)']
+        ['user_categories', 'repr_emoji', 'VARCHAR(20)'],
+        ['leaderboard', 'user_id', 'INT NULL']
     ];
     mysqlColumns.forEach(([table, column, definition]) => {
         dbWrapper.get(
@@ -532,6 +567,8 @@ if (conf.dbType === 'sqlite') {
             }
         );
     });
+    // MariaDB поддерживает CREATE INDEX IF NOT EXISTS
+    dbWrapper.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_user ON leaderboard(user_id)');
 }
 
 function populateDefaultShopItems(dbAdapter) {
@@ -617,6 +654,7 @@ const REQUIRED_TABLES = [
     'direct_messages',
     'user_categories',
     'user_inventory',
+    'user_quests',
     'shop_items',
     'server_settings',
     'server_announcements',
@@ -625,10 +663,12 @@ const REQUIRED_TABLES = [
 
 const REQUIRED_COLUMNS = {
     users: ['id', 'username', 'password', 'is_admin', 'coins', 'last_daily_bonus', 'daily_streak', 'active_card_skin', 'active_board_bg', 'active_match_color', 'active_avatar_frame', 'active_title'],
+    leaderboard: ['id', 'user_id', 'username', 'category', 'score', 'date'],
     game_history: ['id', 'player1_id', 'player2_id', 'winner_id', 'is_bot_game', 'failed_flips', 'max_combo', 'grid_size', 'played_at'],
     categories: ['id', 'key_name', 'display_name', 'emojis', 'image_url', 'repr_emoji'],
     user_categories: ['id', 'key_name', 'display_name', 'emojis', 'image_url', 'repr_emoji'],
     shop_items: ['id', 'item_key', 'category', 'price_mc', 'is_active'],
+    user_quests: ['user_id', 'quest_date', 'quest_key', 'progress', 'claimed'],
     server_settings: ['key', 'value']
 };
 

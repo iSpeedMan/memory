@@ -102,7 +102,7 @@ router.get('/announcements', isAdmin, cache.middleware('admin:announcements', 15
 
 router.post('/announcements', isAdmin, express.json(), (req, res) => {
     const text = String(req.body?.text ?? '').trim().substring(0, 2000);
-    if (!text) return res.status(400).json({ error: 'text required' });
+    if (!text) return res.status(400).json({ error: i18n.t('please_fill_in_the_required_fields', getLang(req)) });
     const coinsReward = Math.max(0, parseInt(req.body?.coins_reward, 10) || 0);
     db.run('INSERT INTO server_announcements (text, coins_reward) VALUES (?, ?)', [text, coinsReward], function(err) {
         if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
@@ -117,16 +117,16 @@ router.post('/announcements', isAdmin, express.json(), (req, res) => {
 
 router.put('/announcements/:id', isAdmin, express.json(), (req, res) => {
     const id = parseInt(req.params.id, 10);
-    if (isNaN(id)) return res.status(400).json({ error: 'invalid id' });
+    if (isNaN(id)) return res.status(400).json({ error: i18n.t('invalid_id', getLang(req)) });
     const text = String(req.body?.text ?? '').trim().substring(0, 2000);
-    if (!text) return res.status(400).json({ error: 'text required' });
+    if (!text) return res.status(400).json({ error: i18n.t('please_fill_in_the_required_fields', getLang(req)) });
     const coinsReward = Math.max(0, parseInt(req.body?.coins_reward, 10) || 0);
     db.run(
         'UPDATE server_announcements SET text = ?, coins_reward = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         [text, coinsReward, id],
         function(err) {
             if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
-            if (this.changes === 0) return res.status(404).json({ error: 'not found' });
+            if (this.changes === 0) return res.status(404).json({ error: i18n.t('not_found', getLang(req)) });
             db.all('SELECT id, text, coins_reward, created_at, updated_at FROM server_announcements ORDER BY created_at DESC', [], (err2, rows) => {
                 const wsModule = require('../../websocket');
                 if (typeof wsModule.broadcastAnnouncements === 'function') wsModule.broadcastAnnouncements(rows || []);
@@ -139,7 +139,7 @@ router.put('/announcements/:id', isAdmin, express.json(), (req, res) => {
 
 router.delete('/announcements/:id', isAdmin, (req, res) => {
     const id = parseInt(req.params.id, 10);
-    if (isNaN(id)) return res.status(400).json({ error: 'invalid id' });
+    if (isNaN(id)) return res.status(400).json({ error: i18n.t('invalid_id', getLang(req)) });
     db.run('DELETE FROM server_announcements WHERE id = ?', [id], function(err) {
         if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
         db.all('SELECT id, text, created_at, updated_at FROM server_announcements ORDER BY created_at DESC', [], (err2, rows) => {

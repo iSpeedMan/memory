@@ -1,6 +1,48 @@
+const conf = require('../conf');
+
 function escHtml(str) {
     if (!str) return '';
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/**
+ * Дата (YYYY-MM-DD) в часовом поясе приложения (APP_TIMEZONE, по умолчанию —
+ * системный). Используется для daily-бонусов, чтобы «новый день» наступал
+ * в местную полночь, а не в UTC.
+ *
+ * Собираем строку из частей (formatToParts), а не форматируем целиком:
+ * на системах с урезанной ICU локаль en-CA может отсутствовать и молча
+ * отдать американский формат 'MM/DD/YYYY'.
+ */
+function localDateString(date = new Date(), timeZone = conf.tz) {
+    try {
+        const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+        }).formatToParts(date);
+        const get = type => (parts.find(p => p.type === type) || {}).value;
+        const y = get('year'), m = get('month'), d = get('day');
+        const result = (y && m && d) ? `${y}-${m}-${d}` : '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(result)) return result;
+    } catch (_) {}
+    return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Приблизительная проверка «серого» (приватного) IP: loopback, RFC1918,
+ * link-local (IPv4 + IPv6). Используется для Swagger-доступа по умолчанию.
+ */
+function isPrivateIp(rawIp) {
+    if (!rawIp) return false;
+    const ip = String(rawIp).replace(/^::ffff:/, '').toLowerCase();
+    if (ip === '::1' || ip === 'localhost') return true;
+    if (/^127\./.test(ip)) return true;
+    if (/^10\./.test(ip)) return true;
+    if (/^192\.168\./.test(ip)) return true;
+    if (/^169\.254\./.test(ip)) return true;
+    const m = ip.match(/^172\.(\d+)\./);
+    if (m) { const second = Number(m[1]); return second >= 16 && second <= 31; }
+    // IPv6: unique local (fc00::/7) и link-local (fe80::/10)
+    return ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80');
 }
 
 function cleanRoomData(room) {
@@ -32,4 +74,4 @@ function cleanRoomData(room) {
     return data;
 }
 
-module.exports = { escHtml, cleanRoomData };
+module.exports = { escHtml, cleanRoomData, localDateString, isPrivateIp };

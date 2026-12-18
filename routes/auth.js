@@ -6,7 +6,7 @@ const { getLang } = require('../middleware/auth');
 const { authLimiter, registerLimiter } = require('../middleware/rateLimit');
 const { sendMail } = require('../services/mailService');
 const { escHtml } = require('../utils/helpers');
-const { getUserHistory, getUserPvpStats, getUserBotStats } = require('../services/gameHistory');
+const { getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats } = require('../services/gameHistory');
 const { getUserAchievements, getAllWithStatus } = require('../services/achievementService');
 const i18n = require('../public/js/i18n.js');
 const conf = require('../conf');
@@ -254,20 +254,28 @@ router.get('/profile/stats', (req, res) => {
     const userId = req.session.userId;
     getUserPvpStats(userId, (err1, pvp) => {
         getUserBotStats(userId, (err2, bot) => {
-            res.json({
-                pvp: {
-                    total: pvp?.total || 0,
-                    wins: pvp?.wins || 0,
-                    draws: pvp?.draws || 0,
-                    losses: pvp?.losses || 0
-                },
-                bot: (bot || []).map(b => ({
-                    ...b,
-                    total: b.total || 0,
-                    wins: b.wins || 0,
-                    draws: b.draws || 0,
-                    losses: b.losses || 0
-                }))
+            getUserExtendedStats(userId, (err3, ext) => {
+                res.json({
+                    pvp: {
+                        total: pvp?.total || 0,
+                        wins: pvp?.wins || 0,
+                        draws: pvp?.draws || 0,
+                        losses: pvp?.losses || 0
+                    },
+                    bot: (bot || []).map(b => ({
+                        ...b,
+                        total: b.total || 0,
+                        wins: b.wins || 0,
+                        draws: b.draws || 0,
+                        losses: b.losses || 0
+                    })),
+                    // Расширенная статистика (лучшее комбо, любимая категория,
+                    // winrate по категориям). bestCombo может быть null, если
+                    // ни в одной игре не было ни одного совпадения.
+                    bestCombo: ext?.bestCombo ?? 0,
+                    favoriteCategory: ext?.favoriteCategory || null,
+                    categories: ext?.categories || []
+                });
             });
         });
     });

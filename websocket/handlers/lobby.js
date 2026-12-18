@@ -35,8 +35,8 @@ function setupLobbyHandlers(socket, session) {
         });
     });
 
-    socket.on('localGameCompleted', () => {
-        if (!wsRateLimit(session.userId, 'localGameCompleted', 2, 60000)) return;
+    socket.on('localGameCompleted', async () => {
+        if (!(await wsRateLimit(session.userId, 'localGameCompleted', 2, 60000))) return;
         const { awardAchievement } = require('../../services/achievementService');
         awardAchievement(session.userId, 'local_player', getIo());
     });

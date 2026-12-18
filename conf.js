@@ -12,6 +12,10 @@ const dbType = (env.MEMORY_DB_TYPE || env.DB_TYPE || 'sqlite').toLowerCase();
 const baseUrl = env.BASE_URL ? env.BASE_URL.replace(/\/+$/, '') : null;
 const persistentDataDirValue = env.PERSISTENT_DATA_DIR || null;
 const persistentDataDir = persistentDataDirValue ? path.resolve(persistentDataDirValue) : null;
+// Часовой пояс для логики «локального дня» (daily-бонус и т.п.).
+const appTimezone = env.APP_TIMEZONE ||
+    (Intl.DateTimeFormat().resolvedOptions && Intl.DateTimeFormat().resolvedOptions().timeZone) ||
+    'UTC';
 
 function isPathInside(parent, candidate) {
     const relative = path.relative(parent, candidate);
@@ -141,9 +145,15 @@ module.exports = {
             .split(',')
             .map(s => s.trim())
             .filter(Boolean),
+        // true — список IP задан явно через SWAGGER_ALLOWED_IPS;
+        // false — используется дефолт: доступ только с «серых» (приватных) IP.
+        configured: Boolean((env.SWAGGER_ALLOWED_IPS || '').trim()),
     },
 
     appLang: (env.APP_LANG || 'en').toLowerCase(),
+
+    // Часовой пояс для localDateString() (daily-бонус и т.п.)
+    tz: appTimezone,
 
     maxConnections: intEnv('MAX_CONNECTIONS', 10000),
     heartbeatTimeoutMs: intEnv('HEARTBEAT_TIMEOUT_MS', 120000),

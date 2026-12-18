@@ -11,11 +11,11 @@ const { getPlayerGameCosmetics } = require('../../services/shopService');
 const {
     VALID_GRID_SIZES, VALID_DIFFICULTIES, MAX_ROOMS,
     CREATE_ROOM_COOLDOWN_MS, JOIN_COOLDOWN_MS, SPECTATE_COOLDOWN_MS,
-    MAX_COOLDOWN_MAP_SIZE,
-    createRoomCooldowns, joinRoomCooldowns, spectateRoomCooldowns, botRoomCreating,
-    pruneCooldownMap, generateDeck, pickUnicodeEmojis, generateRoomId,
+    botRoomCreating,
+    generateDeck, pickUnicodeEmojis, generateRoomId,
     validateCategory, getPlayerStats, isUserInAnyRoom,
 } = require('../state/roomState');
+const { hit } = require('../../utils/rateStore');
 
 function applyGameCosmetics(player, cosmetics) {
     if (!player) return;
@@ -27,17 +27,16 @@ function applyGameCosmetics(player, cosmetics) {
 }
 
 function handleCreateRoom(io, socket) {
-    socket.on('createRoom', (data) => {
+    socket.on('createRoom', async (data) => {
         if (!data || typeof data !== 'object') return;
         const session = socket.request.session;
         const userId = session.userId;
         const { getAllRooms } = require('../../services/roomManager');
         if (Object.keys(getAllRooms()).length >= MAX_ROOMS) return;
-        const now = Date.now();
-        if (now - (createRoomCooldowns.get(userId) || 0) < CREATE_ROOM_COOLDOWN_MS) return;
+        // Кулдаун в Redis — действует для всех инстансов приложения.
+        if (!(await hit('createRoom', String(userId), CREATE_ROOM_COOLDOWN_MS, 1))) return;
         if (isUserInAnyRoom(userId)) return;
-        pruneCooldownMap(createRoomCooldowns, MAX_COOLDOWN_MAP_SIZE);
-        createRoomCooldowns.set(userId, now);
+        const now = Date.now();
 
         const lang = getLang(socket.request);
         const safeName = (data.name || '').toString().substring(0, 50).trim();
@@ -163,14 +162,11 @@ function handleCreateBotRoom(io, socket) {
 }
 
 function handleJoinRoom(io, socket) {
-    socket.on('joinRoom', (roomId) => {
+    socket.on('joinRoom', async (roomId) => {
         if (typeof roomId !== 'string' || roomId.length > 60) return;
         const session = socket.request.session;
         const userId = session.userId;
-        const now = Date.now();
-        if (now - (joinRoomCooldowns.get(userId) || 0) < JOIN_COOLDOWN_MS) return;
-        pruneCooldownMap(joinRoomCooldowns, MAX_COOLDOWN_MAP_SIZE);
-        joinRoomCooldowns.set(userId, now);
+        if (!(await hit('joinRoom', String(userId), JOIN_COOLDOWN_MS, 1))) return;
         const { getRoom } = require('../../services/roomManager');
         const room = getRoom(roomId);
         if (isUserInAnyRoom(userId)) return;
@@ -216,15 +212,12 @@ function handleJoinRoom(io, socket) {
 }
 
 function handleSpectateRoom(io, socket) {
-    socket.on('spectateRoom', (roomId) => {
+    socket.on('spectateRoom', async (roomId) => {
         if (typeof roomId !== 'string' || roomId.length > 60) return;
         const session = socket.request.session;
         const userId = session?.userId;
         if (userId) {
-            const now = Date.now();
-            if (now - (spectateRoomCooldowns.get(userId) || 0) < SPECTATE_COOLDOWN_MS) return;
-            pruneCooldownMap(spectateRoomCooldowns, MAX_COOLDOWN_MAP_SIZE);
-            spectateRoomCooldowns.set(userId, now);
+            if (!(await hit('spectateRoom', String(userId), SPECTATE_COOLDOWN_MS, 1))) return;
         }
         const { getRoom } = require('../../services/roomManager');
         const room = getRoom(roomId);

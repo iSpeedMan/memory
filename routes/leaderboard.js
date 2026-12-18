@@ -1,6 +1,8 @@
 const express = require('express');
 const cache = require('../middleware/apiCache');
 const { getLeaderboard } = require('../services/leaderboardService');
+const { getLang } = require('../middleware/auth');
+const i18n = require('../public/js/i18n.js');
 
 const router = express.Router();
 
@@ -16,7 +18,7 @@ router.get('/', async (req, res) => {
             res.json(data);
         });
     } catch (e) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(500).json({ error: i18n.t('server_error', getLang(req)) });
     }
 });
 

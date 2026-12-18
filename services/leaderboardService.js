@@ -20,26 +20,39 @@ function decorateLeaderboardRows(rows) {
             nameColor: nameColor.color || null,
             frameClass: frame.css_class || null,
             titleLabel: title.label || null,
+            titleKey: row.title_key || null,
             titleColor: title.color || null,
         };
     });
 }
 
 function _queryDB(category, callback) {
+    // Группируем по пользователю, а не по имени: переименованный игрок
+    // остаётся одной записью, имя для показа берём актуальное из users.
+    // Владелец строки определяется по user_id; для старых строк без user_id —
+    // fallback-поиск по username. Совсем осиротевшие строки (юзер удалён)
+    // остаются отдельной группой с именем из leaderboard.
     let query = `SELECT scores.username, scores.totalScore, u.avatar,
-                    name_color.preview_data AS name_color_preview,
-                    frame.preview_data AS frame_preview,
-                    title.preview_data AS title_preview
+                name_color.preview_data AS name_color_preview,
+                frame.preview_data AS frame_preview,
+                title.preview_data AS title_preview,
+                title.item_key AS title_key
                  FROM (
-                     SELECT username, SUM(score) AS totalScore FROM leaderboard `;
+                     SELECT COALESCE(owner.username, l.username) AS username,
+                            MAX(owner.id) AS owner_id,
+                            SUM(l.score) AS totalScore
+                     FROM leaderboard l
+                     LEFT JOIN users owner ON owner.id = COALESCE(l.user_id,
+                         (SELECT u3.id FROM users u3 WHERE u3.username = l.username LIMIT 1)) `;
+
     const params = [];
     if (category && category !== 'all') {
-        query += 'WHERE category = ? ';
+        query += 'WHERE l.category = ? ';
         params.push(category);
     }
-    query += `GROUP BY username
+    query += `GROUP BY COALESCE(owner.id, l.username), COALESCE(owner.username, l.username)
                  ) scores
-                 LEFT JOIN users u ON u.username = scores.username
+                 LEFT JOIN users u ON u.id = scores.owner_id
                  LEFT JOIN shop_items name_color ON name_color.item_key = u.active_name_color
                  LEFT JOIN shop_items frame ON frame.item_key = u.active_avatar_frame
                  LEFT JOIN shop_items title ON title.item_key = u.active_title

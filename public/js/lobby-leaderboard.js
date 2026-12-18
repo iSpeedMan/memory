@@ -1,9 +1,11 @@
 // ==================== LEADERBOARD ====================
 const rankEmojis = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
 let currentLeaderboardCategory = 'all';
+let lastLeaderboardData = null;
 
 function renderLeaderboard(data) {
     if (!leaderBox) return;
+    lastLeaderboardData = data;
     let myRankEmoji = null;
     leaderBox.innerHTML = data.map((u, i) => {
         const emoji = rankEmojis[i] || `${i + 1}.`;
@@ -12,7 +14,7 @@ function renderLeaderboard(data) {
         const nameColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(u.nameColor || '') ? u.nameColor : '';
         const titleColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(u.titleColor || '') ? u.titleColor : '';
         const title = u.titleLabel
-            ? `<small class="leaderboard-player-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(u.titleLabel)}</small>`
+            ? `<small class="leaderboard-player-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(window.titleName ? window.titleName(u.titleKey, u.titleLabel) : u.titleLabel)}</small>`
             : '';
         return `<div class="metro-list-item leaderboard-entry ${frameClass}" data-username="${window.escHtml(u.username)}">
             <span class="leaderboard-player"><span class="leaderboard-rank">${emoji}</span><span class="leaderboard-player-avatar">${window.escHtml(u.avatar || '😶')}</span><span class="leaderboard-player-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(u.username)}${title}</span></span>
@@ -96,8 +98,9 @@ async function openPublicProfile(username) {
         const titleData = cos.title;
         const nameColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(cos.name_color?.color || '') ? cos.name_color.color : '';
         const showTitle = titleData?.label && titleData?.css_class && titleData.css_class !== 'shop-title-none';
+        const titleText = showTitle && window.titleName ? window.titleName(titleData.item_key, titleData.label) : (titleData?.label || '');
         const titleHtml = showTitle
-            ? `<span class="shop-title-badge ${window.escHtml(titleData.css_class)}" style="color:${/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(titleData.color || '') ? titleData.color : '#fff'}">${window.escHtml(titleData.label)}</span>`
+            ? `<span class="shop-title-badge ${window.escHtml(titleData.css_class)}" style="color:${/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(titleData.color || '') ? titleData.color : '#fff'}">${window.escHtml(titleText)}</span>`
             : '';
 
         content.innerHTML = `
@@ -114,6 +117,19 @@ async function openPublicProfile(username) {
                 <div class="stat-tile"><div class="stat-count">${pvp.losses}</div><div class="stat-cat">${window.t('stat_losses')}</div></div>
                 <div class="stat-tile"><div class="stat-count">${winRate}%</div><div class="stat-cat">${window.t('stat_winrate')}</div></div>
             </div>
+            ${(data.bot && data.bot.length > 0) ? `
+                <h3 class="metro-subtitle mt-l mb-s">${window.t('stat_bot_title')}</h3>
+                <div class="metro-list">
+                    ${data.bot.map(b => {
+                        const botWr = b.total > 0 ? Math.round((b.wins / b.total) * 100) : 0;
+                        const diffLabel = window.t('stat_' + (b.bot_difficulty || 'medium'));
+                        return `<div class="metro-list-item">
+                            <span>${diffLabel}</span>
+                            <span>${b.wins}/${b.total} <span class="text-accent">(${botWr}%)</span></span>
+                        </div>`;
+                    }).join('')}
+                </div>
+            ` : ''}
             ${achs.length > 0 ? `
                 <h3 class="metro-subtitle mt-l mb-s" data-i18n="ach_title">${window.t('ach_title')}</h3>
                 <div class="achievements-grid">

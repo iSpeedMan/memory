@@ -17,9 +17,7 @@ function _shopEsc(value) {
 }
 
 function _shopLocalizedName(item) {
-    const lang = window.currentLang === 'ru' ? 'ru' : 'en';
-    const pd = item.preview_data || {};
-    return pd[`name_${lang}`] || pd.name_ru || pd.name_en || item.name || '';
+    return window.itemName ? window.itemName(item) : (item && item.name) || '';
 }
 
 function _shopLocalizedDescription(item) {
@@ -504,7 +502,7 @@ function _showLivePreview(item) {
             ${titleHtml}
             <div class="shop-lp-color-row">
                 <div class="shop-lp-color-dot" style="background:${matchColor}"></div>
-                <span>цвет пар</span>
+                <span>${window.escHtml(window.t('shop_lp_pairs'))}</span>
             </div>
         </div>`;
 
@@ -537,7 +535,7 @@ function _buildLargeCosm(category, pd) {
             return `<div style="width:100%;height:100%;background:${_shopSafeColor(pd.color, '#1ba1e2')};border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:1.5rem">✓</div>`;
         }
         case 'name_color': {
-            return `<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:15px;font-weight:700;color:${_shopSafeColor(pd.color, '#fff')}">Игрок</div>`;
+            return `<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:15px;font-weight:700;color:${_shopSafeColor(pd.color, '#fff')}">${window.escHtml(window.t('shop_lp_player'))}</div>`;
         }
         case 'avatar_frame': {
             const fs = _getFrameInlineStyle(pd.css_class);
