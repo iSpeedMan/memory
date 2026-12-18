@@ -238,7 +238,15 @@
         hint_count_title: "Hints remaining", shop_sort_aria: "Shop sorting",
         pub_profile_aria: "Player profile",
         room_closed: "Room closed", kicked: "You were kicked from the room",
-        invalid_image: "Invalid image"
+        invalid_image: "Invalid image",
+        online_now: "online", react_btn_title: "React",
+        streak_title: "Win streak",
+        gift_btn_title: "Gift coins", gift_title: "Gift coins",
+        gift_amount_label: "Amount (MC):", gift_message_label: "Message (optional):",
+        gift_ph_message: "e.g. great game!", gift_send: "🎁 Gift",
+        gift_sent_toast: "Gift sent!", gift_err_amount: "Amount must be 1–1000 MC",
+        gift_err_balance: "Not enough coins", gift_err_friend: "You can gift only to friends",
+        gift_toast_from: "Gift from"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_en = data; }

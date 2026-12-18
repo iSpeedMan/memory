@@ -118,7 +118,10 @@
                 <div class="metro-sidebar">
                     <h2 class="metro-subtitle" data-i18n="subtitle_new_game">new game</h2>
                     <div class="start-game-hero">
-                        <button type="button" id="startGameBtn" class="metro-btn primary w-100 start-game-main-btn" data-i18n="start_game_btn">New Game</button>
+                        <div class="start-game-row">
+                            <button type="button" id="startGameBtn" class="metro-btn primary start-game-main-btn" data-i18n="start_game_btn">New Game</button>
+                            <span id="onlineCountChip" class="online-chip" role="status" aria-live="polite" data-i18n="online_now" data-i18n-attr="title,aria-label" title="online" aria-label="online"><span class="online-dot" aria-hidden="true"></span><b id="onlineCountNum">–</b></span>
+                        </div>
                         <span class="start-game-sub" data-i18n="start_game_sub">choose game mode</span>
                     </div>
                     <div id="leaderboardWrapper">
@@ -193,6 +196,7 @@
                         <div class="player-details-subrow">
                             <span id="p1Score" class="player-score">0</span>
                             <span id="p1Title" class="game-title-badge hidden"></span>
+                            <span id="p1Streak" class="player-streak hidden"></span>
                         </div>
                     </div>
                 </div>
@@ -208,6 +212,7 @@
                         <div class="player-details-subrow">
                             <span id="p2Score" class="player-score">0</span>
                             <span id="p2Title" class="game-title-badge hidden"></span>
+                            <span id="p2Streak" class="player-streak hidden"></span>
                         </div>
                     </div>
                 </div>
@@ -830,6 +835,28 @@
         </div>
     </div>
 
+    <!-- Gift Coins Modal -->
+    <div id="giftModal" class="metro-modal hidden" role="dialog" aria-modal="true" aria-labelledby="giftModalTitle">
+        <div class="metro-modal-content">
+            <h1 class="metro-title" id="giftModalTitle" data-i18n="gift_title">gift coins</h1>
+            <p id="giftFriendLabel" class="gift-friend-label"></p>
+            <div class="metro-form-group">
+                <label for="giftAmount" data-i18n="gift_amount_label">Amount (MC):</label>
+                <input type="number" id="giftAmount" class="metro-input" min="1" max="1000" step="1" value="50" inputmode="numeric">
+            </div>
+            <div class="metro-form-group">
+                <label for="giftMessage" data-i18n="gift_message_label">Message (optional):</label>
+                <input type="text" id="giftMessage" class="metro-input" maxlength="100" data-i18n="gift_ph_message" placeholder="e.g. great game!" autocomplete="off">
+            </div>
+            <div id="giftBalanceHint" class="gift-balance-hint text-dim"></div>
+            <div id="giftError" class="add-friend-msg hidden"></div>
+            <div class="gift-modal-actions">
+                <button type="button" id="giftSendBtn" class="metro-btn primary" data-i18n="gift_send">🎁 Gift</button>
+                <button type="button" id="giftCancelBtn" class="metro-btn secondary" data-i18n="btn_cancel">Cancel</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Friends Side Panel -->
     <div id="friendsModal" class="friends-modal hidden">
         <div class="friends-modal-inner">
@@ -854,6 +881,7 @@
                     <button type="button" id="dmBackBtn" class="metro-btn-icon" aria-label="Back" data-i18n="btn_back" data-i18n-attr="aria-label">←</button>
                     <span id="dmChatHeader" class="dm-chat-name"></span>
                     <span id="dmH2hBadge" class="dm-h2h hidden" title=""></span>
+                    <button type="button" id="dmGiftBtn" class="metro-btn-icon" aria-label="Gift coins" data-i18n="gift_btn_title" data-i18n-attr="title,aria-label" title="Gift coins">🎁</button>
                 </div>
                 <div id="dmMessages" class="dm-messages"></div>
                 <div class="dm-input-row">
@@ -886,6 +914,7 @@
                     <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP1WinRate" class="pre-game-stat-num pre-game-wr">0%</span>
                     <span class="pre-game-stat-lbl" data-i18n="pregame_winrate_lbl">win rate</span>
+                    <span id="preGameP1Streak" class="pre-game-streak hidden"></span>
                 </div>
             </div>
             <div class="pre-game-vs" data-i18n="pregame_vs">VS</div>
@@ -897,6 +926,7 @@
                     <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP2WinRate" class="pre-game-stat-num pre-game-wr">0%</span>
                     <span class="pre-game-stat-lbl" data-i18n="pregame_winrate_lbl">win rate</span>
+                    <span id="preGameP2Streak" class="pre-game-streak hidden"></span>
                 </div>
             </div>
         </div>

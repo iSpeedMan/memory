@@ -134,11 +134,16 @@ function renderFriendsList() {
             const titleColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(f.title_color || '') ? f.title_color : '';
             const titleText = window.titleName ? window.titleName(f.title_key, f.title_label) : f.title_label;
             const title = titleText ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(titleText)}</small>` : '';
+            // Серия побед 🔥N (от 2 подряд) рядом с ником друга
+            const fStreak = Number(f.friend_streak) || 0;
+            const streakBadge = fStreak >= 2
+                ? `<span class="friend-streak-badge" title="${window.escHtml(window.t('streak_title') || 'Win streak')}">🔥${fStreak}</span>`
+                : '';
             return `<div class="friend-item">
                 <div class="friend-item-top">
                     <button class="fr-profile" data-username="${window.escHtml(fname)}" title="${window.t('view_profile') || 'View profile'}">
                         <span class="friend-item-avatar ${frameClass}">${window.escHtml(favatar)}</span>
-                        <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(fname)}${title}${badge}</span>
+                        <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(fname)}${title}${streakBadge}${badge}</span>
                     </button>
                     <span class="friend-online-dot ${dotClass}" title="${isInGame ? window.escHtml(window.t('status_in_game')) : (isOnline ? window.escHtml(window.t('status_online')) : window.escHtml(window.t('status_offline')))}"></span>
                 </div>
@@ -180,6 +185,8 @@ function openDmChat(friendId, friendName, friendAvatar) {
     const msgs = document.getElementById('dmMessages');
     if (!dv || !msgs) return;
     currentDmFriendId = friendId;
+    _giftFriendName = friendName || '';
+    _giftFriendAvatar = friendAvatar || '😶';
     dmUnreadMap.delete(friendId);
     updateFriendsBadge();
     if (friendsPanelOpen) renderFriendsList();
@@ -246,14 +253,16 @@ function createDmMsgEl(msg, forceMine) {
         : window.escHtml(msg.content || '')) + editedTag + `</span>` + readCheck;
     div.appendChild(bubble);
     if (msg.id) {
-        // ↩ у всех, ✏️/🗑️ только у своих
+        // ↩ у всех, ✏️/🗑️ только у своих, 😊 реакции у всех
         const actions = document.createElement('div');
         actions.className = 'dm-msg-actions';
         actions.innerHTML = `<button class="chat-reply-btn" title="${window.t ? window.escHtml(window.t('chat_reply') || 'Reply') : 'Reply'}">↩</button>` +
             (isMine ? `<button class="dm-edit-btn" title="${window.t ? window.escHtml(window.t('chat_edit')) : 'Edit'}">✏️</button>` +
-            `<button class="dm-delete-btn" title="${window.t ? window.escHtml(window.t('chat_delete')) : 'Delete'}">🗑️</button>` : '');
+            `<button class="dm-delete-btn" title="${window.t ? window.escHtml(window.t('chat_delete')) : 'Delete'}">🗑️</button>` : '') +
+            (typeof window.reactionBtnHtml === 'function' ? window.reactionBtnHtml() : '');
         div.appendChild(actions);
     }
+    if (typeof window.initMessageReactions === 'function') window.initMessageReactions(div, msg.reactions);
     return div;
 }
 
@@ -555,6 +564,41 @@ window.socket.on('dmTyping', (data) => {
     if (window._dmTyping) window._dmTyping.show(data.name);
 });
 
+// Реакции в DM: ретрансляция приходит обоим (включая отправителя — его
+// другие вкладки), применяем тоггл по нику. Элементы есть только у
+// открытого диалога — если сообщение не в DOM, молча пропускаем.
+window.socket.on('dmReaction', (data) => {
+    if (!data || !data.msgId || !data.emoji) return;
+    const el = document.querySelector(`.dm-msg[data-dm-msg-id="${CSS.escape(String(data.msgId))}"]`);
+    if (el && typeof window.applyChatReaction === 'function') {
+        window.applyChatReaction(el, data.emoji, data.username, data.reactions);
+    }
+});
+
+// Делегирование кликов по реакциям в DM (кнопка 😊 и чипы)
+const _dmMsgsBox = document.getElementById('dmMessages');
+if (_dmMsgsBox) {
+    _dmMsgsBox.addEventListener('click', (e) => {
+        const reactBtn = e.target.closest('.chat-react-btn');
+        if (reactBtn) {
+            const msgEl = reactBtn.closest('.dm-msg');
+            if (msgEl && msgEl.dataset.dmMsgId && currentDmFriendId !== null) {
+                window.openReactionPicker(reactBtn, (emoji) => {
+                    window.socket.emit('dmReaction', { msgId: msgEl.dataset.dmMsgId, friendId: currentDmFriendId, emoji });
+                });
+            }
+            return;
+        }
+        const chip = e.target.closest('.chat-react-chip');
+        if (chip) {
+            const msgEl = chip.closest('.dm-msg');
+            if (msgEl && msgEl.dataset.dmMsgId && chip.dataset.emoji && currentDmFriendId !== null) {
+                window.socket.emit('dmReaction', { msgId: msgEl.dataset.dmMsgId, friendId: currentDmFriendId, emoji: chip.dataset.emoji });
+            }
+        }
+    });
+}
+
 window.socket.on('headToHead', (data) => {
     if (!data || currentDmFriendId !== data.friendId) return;
     const badge = document.getElementById('dmH2hBadge');
@@ -709,6 +753,86 @@ if (_dmSendBtn) _dmSendBtn.onclick = sendDm;
 if (_dmInput && typeof window.setupMentionInput === 'function') window.setupMentionInput(_dmInput);
 if (_dmInput) _dmInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendDm(); }
+});
+
+// ==================== GIFT COINS (подарок монет другу) ====================
+let _giftFriendName = '';
+let _giftFriendAvatar = '😶';
+
+function openGiftModal() {
+    if (currentDmFriendId === null) return;
+    const modal = document.getElementById('giftModal');
+    if (!modal) return;
+    const label = document.getElementById('giftFriendLabel');
+    const hint = document.getElementById('giftBalanceHint');
+    const err = document.getElementById('giftError');
+    const amountEl = document.getElementById('giftAmount');
+    const msgEl = document.getElementById('giftMessage');
+    if (label) label.textContent = `${_giftFriendAvatar} ${_giftFriendName}`;
+    if (hint) hint.textContent = `🪙 ${window._myCoins || 0} MC`;
+    if (err) { err.classList.add('hidden'); err.textContent = ''; }
+    if (amountEl) amountEl.value = '50';
+    if (msgEl) msgEl.value = '';
+    modal.classList.remove('hidden');
+    window.modalPush('giftModal', closeGiftModal);
+    if (amountEl) { amountEl.focus(); amountEl.select(); }
+}
+
+function closeGiftModal() {
+    const modal = document.getElementById('giftModal');
+    if (modal) modal.classList.add('hidden');
+    window.modalPop('giftModal');
+}
+
+async function sendGift() {
+    if (currentDmFriendId === null) return;
+    const amountEl = document.getElementById('giftAmount');
+    const msgEl = document.getElementById('giftMessage');
+    const err = document.getElementById('giftError');
+    const btn = document.getElementById('giftSendBtn');
+    const amount = parseInt(amountEl ? amountEl.value : '', 10);
+    const showErr = (key) => {
+        if (err) { err.textContent = window.t(key) || key; err.classList.remove('hidden'); }
+    };
+    if (!Number.isInteger(amount) || amount < 1 || amount > 1000) return showErr('gift_err_amount');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/friends/gift', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ friendId: currentDmFriendId, amount, message: msgEl ? msgEl.value.trim() : '' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data && data.success) {
+            if (typeof window.updateCoinsDisplay === 'function' && typeof data.coins === 'number') window.updateCoinsDisplay(data.coins);
+            if (typeof window.showToast === 'function') window.showToast(`🎁 ${window.t('gift_sent_toast') || 'Gift sent'}`);
+            closeGiftModal();
+        } else {
+            // error приходит с сервера уже локализованным
+            const errMsg = (data && data.error) ? data.error : (window.t('gift_err_amount') || 'Error');
+            if (err) { err.textContent = errMsg; err.classList.remove('hidden'); }
+        }
+    } catch (_) {
+        showErr('database_error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+const _giftOpenBtn = document.getElementById('dmGiftBtn');
+if (_giftOpenBtn) _giftOpenBtn.onclick = openGiftModal;
+const _giftSendBtn = document.getElementById('giftSendBtn');
+if (_giftSendBtn) _giftSendBtn.onclick = sendGift;
+const _giftCancelBtn = document.getElementById('giftCancelBtn');
+if (_giftCancelBtn) _giftCancelBtn.onclick = closeGiftModal;
+
+// Полученный подарок: тост от имени дарителя (баланс обновит coinsUpdate)
+window.socket.on('coinsGift', (data) => {
+    if (!data || !data.amount) return;
+    const msg = (window.t('gift_toast_from') || 'Gift from') + ` ${data.fromName || '?'}: +${data.amount} MC` +
+        (data.message ? ` — «${String(data.message).substring(0, 80)}»` : '');
+    if (typeof window.showToast === 'function') window.showToast(msg);
+    if (typeof window.playMsgSound === 'function') window.playMsgSound();
 });
 
 const _inviteSel = document.getElementById('inviteFriendSelect');

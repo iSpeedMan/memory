@@ -238,7 +238,15 @@
         hint_count_title: "Осталось подсказок", shop_sort_aria: "Сортировка магазина",
         pub_profile_aria: "Профиль игрока",
         room_closed: "Комната закрыта", kicked: "Вас исключили из комнаты",
-        invalid_image: "Недопустимое изображение"
+        invalid_image: "Недопустимое изображение",
+        online_now: "онлайн", react_btn_title: "Реакция",
+        streak_title: "Серия побед",
+        gift_btn_title: "Подарить монеты", gift_title: "Подарить монеты",
+        gift_amount_label: "Сумма (MC):", gift_message_label: "Сообщение (необязательно):",
+        gift_ph_message: "Например: за отличную игру!", gift_send: "🎁 Подарить",
+        gift_sent_toast: "Подарок отправлен!", gift_err_amount: "Сумма от 1 до 1000 MC",
+        gift_err_balance: "Недостаточно монет", gift_err_friend: "Подарок можно отправить только другу",
+        gift_toast_from: "Подарок от"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_ru = data; }

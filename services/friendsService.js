@@ -83,6 +83,7 @@ function removeFriend(userId, friendId, callback) {
 function getFriends(userId, callback) {
     db.all(
         `SELECT f.id, friend.id AS friend_id, friend.username AS friend_name, friend.avatar AS friend_avatar,
+            COALESCE(friend.win_streak, 0) AS friend_streak,
             frame.preview_data AS frame_preview, title.preview_data AS title_preview,
             title.item_key AS title_key,
             name_color.preview_data AS name_color_preview

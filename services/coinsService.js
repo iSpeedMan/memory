@@ -2,6 +2,8 @@ const db = require('../db');
 const logger = require('../utils/logger');
 const { localDateString } = require('../utils/helpers');
 
+const GIFT_MAX = 1000; // максимум монет в одном подарке
+
 function getCoins(userId, cb) {
     db.get('SELECT coins FROM users WHERE id = ?', [userId], (err, row) => {
         cb(err, row ? (row.coins || 0) : 0);
@@ -42,6 +44,32 @@ function spendCoins(userId, amount, cb) {
       .catch(err => cb(err, { ok: false, reason: 'db_error' }));
 }
 
+// Подарок монет другу: атомарный перевод. Списание с условием «хватает
+// баланса» внутри транзакции — параллельные траты/подарки не уведут баланс
+// в минус, а получателю монеты начисляются той же транзакцией.
+function giftCoins(senderId, receiverId, amount, cb) {
+    if (!senderId || !receiverId || senderId === receiverId ||
+        !Number.isInteger(amount) || amount < 1 || amount > GIFT_MAX) {
+        return cb(null, { ok: false, reason: 'invalid' });
+    }
+    db.transaction(async (tx) => {
+        const take = await tx.run(
+            'UPDATE users SET coins = COALESCE(coins, 0) - ? WHERE id = ? AND COALESCE(coins, 0) >= ?',
+            [amount, senderId, amount]
+        );
+        if (take.changes !== 1) return { ok: false, reason: 'not_enough' };
+        await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, receiverId]);
+        const sRow = await tx.get('SELECT coins FROM users WHERE id = ?', [senderId]);
+        const rRow = await tx.get('SELECT coins FROM users WHERE id = ?', [receiverId]);
+        return {
+            ok: true,
+            senderCoins: sRow ? (sRow.coins || 0) : 0,
+            receiverCoins: rRow ? (rRow.coins || 0) : 0
+        };
+    }).then(result => cb(null, result))
+      .catch(err => cb(err, { ok: false, reason: 'db_error' }));
+}
+
 function checkAndAwardDailyBonus(userId, io, cb) {
     if (!userId || userId === 'bot_cpu') return cb && cb(false);
     // Дата в часовом поясе приложения (APP_TIMEZONE), а не в UTC —
@@ -69,4 +97,4 @@ function checkAndAwardDailyBonus(userId, io, cb) {
     }).catch(() => cb && cb(false));
 }
 
-module.exports = { getCoins, awardCoins, spendCoins, checkAndAwardDailyBonus };
+module.exports = { getCoins, awardCoins, spendCoins, giftCoins, checkAndAwardDailyBonus };

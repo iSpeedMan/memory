@@ -117,6 +117,25 @@ function setupDmHandlers(socket, session) {
         });
     });
 
+    // Реакции на сообщения DM (живые, в БД не хранятся).
+    // Ретранслируем обоим: эхо отправителю нужно, чтобы его другие вкладки
+    // и он сам получили единое состояние (клиент не применяет локально).
+    const DM_REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥'];
+    socket.on('dmReaction', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'dmReaction', 10, 5000))) return;
+        if (!data || typeof data !== 'object') return;
+        const friendId = parseInt(data.friendId, 10);
+        const msgId = parseInt(data.msgId, 10);
+        const emoji = DM_REACTION_EMOJIS.includes(data.emoji) ? data.emoji : '';
+        if (!friendId || isNaN(friendId) || !msgId || !emoji) return;
+        checkFriends(session.userId, friendId, (ok) => {
+            if (!ok) return;
+            const payload = { msgId, emoji, username: session.username || '', from: session.userId };
+            emitToUser(friendId, 'dmReaction', payload);
+            socket.emit('dmReaction', payload);
+        });
+    });
+
     socket.on('editDm', async (data) => {
         if (!(await wsRateLimit(session.userId, 'editDm', 10, 10000))) return;
         if (!data || !data.msgId || typeof data.newContent !== 'string') return;

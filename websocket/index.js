@@ -52,13 +52,16 @@ function initWebSocket(io) {
     const roomCleanupInterval = setInterval(() => cleanupOldRooms(io), 5 * 60 * 1000);
     const heartbeatInterval = setInterval(() => {
         const now = Date.now();
+        let swept = false;
         for (const [socketId, info] of connectedSockets) {
             if (now - info.lastPing > HEARTBEAT_TIMEOUT) {
                 const socket = io.sockets.sockets.get(socketId);
                 if (socket) socket.disconnect(true);
                 connectedSockets.delete(socketId);
+                swept = true;
             }
         }
+        if (swept) io.emit('onlineCount', { count: getOnlineCount() });
     }, 30000);
 
     function cleanupIntervals() {
@@ -94,6 +97,10 @@ function initWebSocket(io) {
             notifyFriendsOfStatus(session.userId, true);
         }
 
+        // Счётчик онлайна: уникальные пользователи, рассылаем всем при
+        // подключении/отключении (событие редкое, payload крошечный).
+        io.emit('onlineCount', { count: getOnlineCount() });
+
         const sic = getServerInfoCache();
         if (sic.loaded && sic.info) {
             socket.emit('serverInfoUpdate', { info: sic.info, ts: sic.ts });
@@ -107,7 +114,11 @@ function initWebSocket(io) {
             if (!err) socket.emit('coinsUpdate', { coins, delta: 0, reason: 'init' });
         });
 
-        socket.conn.on('close', () => { connectedSockets.delete(socket.id); });
+        socket.conn.on('close', () => {
+            if (connectedSockets.delete(socket.id)) {
+                io.emit('onlineCount', { count: getOnlineCount() });
+            }
+        });
 
         let lastHbTime = 0;
         socket.on('hb', () => {

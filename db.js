@@ -112,7 +112,9 @@ if (conf.dbType === 'sqlite') {
             { name: 'coins',             sql: "ALTER TABLE users ADD COLUMN coins INTEGER DEFAULT 0" },
             { name: 'last_daily_bonus',  sql: "ALTER TABLE users ADD COLUMN last_daily_bonus TEXT DEFAULT NULL" },
             { name: 'daily_streak',      sql: "ALTER TABLE users ADD COLUMN daily_streak INTEGER DEFAULT 0" },
-            { name: 'gender',            sql: "ALTER TABLE users ADD COLUMN gender TEXT DEFAULT NULL" }
+            { name: 'gender',            sql: "ALTER TABLE users ADD COLUMN gender TEXT DEFAULT NULL" },
+            { name: 'win_streak',        sql: "ALTER TABLE users ADD COLUMN win_streak INTEGER DEFAULT 0" },
+            { name: 'best_streak',       sql: "ALTER TABLE users ADD COLUMN best_streak INTEGER DEFAULT 0" }
         ];
         db.all('PRAGMA table_info(users)', [], (err, cols) => {
             if (err || !cols) return;
@@ -568,6 +570,8 @@ if (conf.dbType === 'sqlite') {
         ['users', 'last_daily_bonus', 'DATE NULL'],
         ['users', 'daily_streak', 'INT DEFAULT 0'],
         ['users', 'gender', 'VARCHAR(20) NULL'],
+        ['users', 'win_streak', 'INT DEFAULT 0'],
+        ['users', 'best_streak', 'INT DEFAULT 0'],
         ['users', 'active_card_skin', "VARCHAR(64) DEFAULT 'card_default'"],
         ['users', 'active_board_bg', "VARCHAR(64) DEFAULT 'bg_default'"],
         ['users', 'active_match_color', "VARCHAR(64) DEFAULT 'color_blue'"],

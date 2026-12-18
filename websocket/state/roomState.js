@@ -97,11 +97,15 @@ function getCategoryEmojis(safeCategory, callback) {
 }
 
 function getPlayerStats(userId, callback) {
-    if (!userId || userId === 'bot_cpu') return callback({ total: 0, wins: 0, winRate: 0 });
+    if (!userId || userId === 'bot_cpu') return callback({ total: 0, wins: 0, winRate: 0, streak: 0 });
     getUserPvpStats(userId, (err, stats) => {
         const total = (stats && stats.total) ? Number(stats.total) : 0;
         const wins = (stats && stats.wins) ? Number(stats.wins) : 0;
-        callback({ total, wins, winRate: total > 0 ? Math.round(wins / total * 100) : 0 });
+        const base = { total, wins, winRate: total > 0 ? Math.round(wins / total * 100) : 0, streak: 0 };
+        db.get('SELECT COALESCE(win_streak, 0) AS streak FROM users WHERE id = ?', [userId], (err2, row) => {
+            if (!err2 && row) base.streak = Number(row.streak) || 0;
+            callback(base);
+        });
     });
 }
 

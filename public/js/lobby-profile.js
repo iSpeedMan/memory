@@ -292,11 +292,23 @@ function showPreGameOverlay(data) {
     const p1s = stats[String(p1.id)] || {};
     if (g('preGameP1Total')) g('preGameP1Total').textContent = p1s.total || 0;
     if (g('preGameP1WinRate')) g('preGameP1WinRate').textContent = (p1s.winRate || 0) + '%';
+    if (g('preGameP1Streak')) {
+        const p1Streak = Number(p1s.streak) || 0;
+        g('preGameP1Streak').textContent = p1Streak >= 2 ? `🔥${p1Streak}` : '';
+        g('preGameP1Streak').title = window.t ? window.t('streak_title') : 'Win streak';
+        g('preGameP1Streak').classList.toggle('hidden', p1Streak < 2);
+    }
     if (g('preGameP2Avatar')) g('preGameP2Avatar').textContent = p2.avatar || '😶';
     if (g('preGameP2Name')) g('preGameP2Name').textContent = p2.name || '';
     const p2s = stats[String(p2.id)] || {};
     if (g('preGameP2Total')) g('preGameP2Total').textContent = p2s.total || 0;
     if (g('preGameP2WinRate')) g('preGameP2WinRate').textContent = (p2s.winRate || 0) + '%';
+    if (g('preGameP2Streak')) {
+        const p2Streak = Number(p2s.streak) || 0;
+        g('preGameP2Streak').textContent = p2Streak >= 2 ? `🔥${p2Streak}` : '';
+        g('preGameP2Streak').title = window.t ? window.t('streak_title') : 'Win streak';
+        g('preGameP2Streak').classList.toggle('hidden', p2Streak < 2);
+    }
     overlay.classList.remove('hidden');
     requestAnimationFrame(() => overlay.classList.add('pre-game-active'));
     setTimeout(() => {

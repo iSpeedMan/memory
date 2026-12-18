@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { sendRequest, acceptRequest, declineRequest, removeFriend, getFriends, getPendingRequests, getOutgoingRequests } = require('../services/friendsService');
+const { sendRequest, acceptRequest, declineRequest, removeFriend, getFriends, getPendingRequests, getOutgoingRequests, areFriends } = require('../services/friendsService');
+const coinsService = require('../services/coinsService');
 const { getLang } = require('../middleware/auth');
 const i18n = require('../public/js/i18n.js');
 
@@ -81,6 +82,39 @@ router.delete('/:friendId', auth, (req, res) => {
     removeFriend(req.session.userId, friendId, (result) => {
         if (result.error) return res.status(400).json({ error: i18n.t(result.error, getLang(req)) });
         res.json({ success: true });
+    });
+});
+
+// Подарок монет другу: 1–1000 MC за раз, только принятая дружба, сам себе нельзя.
+router.post('/gift', auth, (req, res) => {
+    const friendId = parseInt(req.body.friendId, 10);
+    const amount = parseInt(req.body.amount, 10);
+    const message = (req.body.message || '').toString().trim().substring(0, 100);
+    if (!friendId || isNaN(friendId) || friendId === req.session.userId) {
+        return res.status(400).json({ error: i18n.t('gift_err_friend', getLang(req)) });
+    }
+    if (!Number.isInteger(amount) || amount < 1 || amount > 1000) {
+        return res.status(400).json({ error: i18n.t('gift_err_amount', getLang(req)) });
+    }
+    areFriends(req.session.userId, friendId, (ok) => {
+        if (!ok) return res.status(400).json({ error: i18n.t('gift_err_friend', getLang(req)) });
+        coinsService.giftCoins(req.session.userId, friendId, amount, (err, result) => {
+            if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+            if (!result || !result.ok) {
+                return res.status(400).json({ error: i18n.t(result && result.reason === 'not_enough' ? 'gift_err_balance' : 'gift_err_amount', getLang(req)) });
+            }
+            notifyUser(friendId, 'coinsGift', {
+                fromId: req.session.userId,
+                fromName: req.session.username,
+                fromAvatar: req.session.avatar || '😶',
+                amount,
+                message,
+                coins: result.receiverCoins
+            });
+            notifyUser(req.session.userId, 'coinsUpdate', { coins: result.senderCoins, delta: -amount, reason: 'gift_out' });
+            notifyUser(friendId, 'coinsUpdate', { coins: result.receiverCoins, delta: amount, reason: 'gift_in' });
+            res.json({ success: true, coins: result.senderCoins });
+        });
     });
 });
 

@@ -285,6 +285,28 @@ function setupChatHandlers(io, socket, session) {
         socket.to(targetRoom).emit('chatTyping', { userId: session.userId, username: session.username || 'Anonymous' });
     });
 
+    // Реакции на сообщения чата (живые, в БД чата не хранятся, но прилипают
+    // к серверной истории комнаты — переживают обновление ленты).
+    const REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥'];
+    socket.on('chatReaction', async (payload) => {
+        if (!(await wsRateLimit(session.userId, 'chatReaction', 10, 5000))) return;
+        if (!payload || typeof payload !== 'object') return;
+        const msgId = typeof payload.msgId === 'string' ? payload.msgId.substring(0, 64) : '';
+        const emoji = REACTION_EMOJIS.includes(payload.emoji) ? payload.emoji : '';
+        if (!msgId || !emoji) return;
+        const targetRoom = getSocketRoom(socket);
+        const hist = chatHistory.get(targetRoom) || [];
+        const msg = hist.find(m => m.id === msgId);
+        if (!msg) return;
+        if (!msg.reactions) msg.reactions = {};
+        const list = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
+        const username = session.username || 'Anonymous';
+        const idx = list.indexOf(username);
+        if (idx !== -1) list.splice(idx, 1); else if (list.length < 50) list.push(username);
+        msg.reactions[emoji] = list;
+        io.to(targetRoom).emit('chatReaction', { msgId, emoji, username, reactions: msg.reactions });
+    });
+
     socket.on('sendChat', onSendChat);
     socket.on('getChatHistory', onGetChatHistory);
     socket.on('deleteChatMessage', onDeleteChatMessage);

@@ -321,3 +321,231 @@ window.requestNotifyPermission = function() {
     });
     navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();
+
+// ==================== ВИБРАЦИЯ (мобильные) ====================
+// Короткий отклик на находку пары. Уважает мут из audio.js (localStorage
+// appMuted): беззвучный режим телефона не должен вибрировать от игры.
+window.deviceVibrate = function(ms) {
+    try {
+        if (localStorage.getItem('appMuted') === 'true') return;
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(ms || 30);
+        }
+    } catch (_) {}
+};
+
+// ==================== РЕАКЦИИ НА СООБЩЕНИЯ ====================
+// Живые реакции 👍❤️😂🔥 во всех трёх чатах: счётчик под сообщением,
+// дубликаты по нику схлопываются, повторный клик по своему эмодзи снимает.
+// Реакции не пишутся в БД: чат-история на сервере держит их в памяти
+// (до перезапуска/TTL), DM — только до перезагрузки страницы.
+window.REACTION_EMOJIS = ['👍', '❤️', '😂', '🔥'];
+
+window.reactionBtnHtml = function() {
+    const title = window.escHtml((window.t && window.t('react_btn_title')) || 'React');
+    return `<button class="chat-react-btn" title="${title}">😊</button>`;
+};
+
+// Ленивое создание ряда реакций под сообщением; состояние в el._react:
+// { '👍': ['имя1','имя2'], ... }
+window.ensureReactionRow = function(msgEl) {
+    if (!msgEl) return null;
+    if (!msgEl._react) msgEl._react = {};
+    let row = msgEl.querySelector('.chat-react-row');
+    if (!row) {
+        row = document.createElement('div');
+        row.className = 'chat-react-row';
+        msgEl.appendChild(row);
+    }
+    return row;
+};
+
+window.renderReactionChips = function(msgEl) {
+    const row = msgEl.querySelector('.chat-react-row');
+    if (!row) return;
+    const me = (window.currentUsername || '').toLowerCase();
+    let html = '';
+    for (const emoji of window.REACTION_EMOJIS) {
+        const users = (msgEl._react && msgEl._react[emoji]) || [];
+        if (!users.length) continue;
+        const mine = me && users.some(u => String(u).toLowerCase() === me);
+        const label = users.length > 1 ? `${emoji} ${users.length}` : emoji;
+        html += `<button class="chat-react-chip${mine ? ' chat-react-chip-self' : ''}" data-emoji="${emoji}" title="${window.escHtml(users.join(', '))}">${label}</button>`;
+    }
+    row.innerHTML = html;
+    row.classList.toggle('has-reactions', !!html);
+};
+
+// Первичная отрисовка из msg.reactions (история чата с сервера)
+window.initMessageReactions = function(msgEl, reactions) {
+    if (!msgEl) return;
+    msgEl._react = {};
+    if (reactions && typeof reactions === 'object') {
+        for (const emoji of window.REACTION_EMOJIS) {
+            const list = reactions[emoji];
+            if (Array.isArray(list) && list.length) msgEl._react[emoji] = list.slice(0, 50);
+        }
+    }
+    window.ensureReactionRow(msgEl);
+    window.renderReactionChips(msgEl);
+};
+
+// Применение входящего события: reactions с сервера заменяют состояние,
+// без них (DM) — локальный тоггл по нику.
+window.applyChatReaction = function(msgEl, emoji, username, reactions) {
+    if (!msgEl || !emoji) return;
+    window.ensureReactionRow(msgEl);
+    if (reactions && typeof reactions === 'object') {
+        msgEl._react = {};
+        for (const e of window.REACTION_EMOJIS) {
+            const list = reactions[e];
+            if (Array.isArray(list) && list.length) msgEl._react[e] = list.slice(0, 50);
+        }
+    } else {
+        if (!msgEl._react) msgEl._react = {};
+        const list = msgEl._react[emoji] || (msgEl._react[emoji] = []);
+        const norm = String(username || '').toLowerCase();
+        const idx = list.findIndex(u => String(u).toLowerCase() === norm);
+        if (idx !== -1) list.splice(idx, 1); else list.push(username || '');
+        if (!list.length) delete msgEl._react[emoji];
+    }
+    window.renderReactionChips(msgEl);
+};
+
+// Плавающий пикер эмодзи (один на страницу, позиционируется у кнопки)
+window.closeReactionPicker = function() {
+    const p = document.getElementById('chatReactionPicker');
+    if (p) p.remove();
+};
+
+window.openReactionPicker = function(anchorBtn, onPick) {
+    window.closeReactionPicker();
+    const picker = document.createElement('div');
+    picker.id = 'chatReactionPicker';
+    picker.className = 'chat-react-picker';
+    window.REACTION_EMOJIS.forEach(emoji => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chat-react-opt';
+        b.textContent = emoji;
+        b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            window.closeReactionPicker();
+            if (typeof onPick === 'function') onPick(emoji);
+        });
+        picker.appendChild(b);
+    });
+    document.body.appendChild(picker);
+    const rect = anchorBtn.getBoundingClientRect();
+    const pw = picker.offsetWidth || 180;
+    let left = rect.left + rect.width / 2 - pw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+    let top = rect.bottom + 6;
+    const ph = picker.offsetHeight || 44;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, rect.top - ph - 6);
+    picker.style.left = left + 'px';
+    picker.style.top = top + 'px';
+    // Закрытие по клику вне пикера и по Escape
+    setTimeout(() => {
+        document.addEventListener('click', window._reactPickerOutside = function(e) {
+            if (e.target.closest && e.target.closest('#chatReactionPicker')) return;
+            window.closeReactionPicker();
+        }, true);
+        document.addEventListener('keydown', window._reactPickerEsc = function(e) {
+            if (e.key === 'Escape') window.closeReactionPicker();
+        });
+    }, 0);
+    // Чистим слушатели после закрытия
+    const obs = new MutationObserver(() => {
+        if (!document.getElementById('chatReactionPicker')) {
+            document.removeEventListener('click', window._reactPickerOutside, true);
+            document.removeEventListener('keydown', window._reactPickerEsc);
+            delete window._reactPickerOutside;
+            delete window._reactPickerEsc;
+            obs.disconnect();
+        }
+    });
+    obs.observe(document.body, { childList: true });
+};
+
+// Делегирование кликов по реакциям для чатов лобби/игры (.chat-message).
+// DM устроены иначе (элементы .dm-msg) и подключаются в lobby-friends.js.
+window.setupChatReactionDelegation = function(container) {
+    if (!container) return;
+    container.addEventListener('click', (e) => {
+        const reactBtn = e.target.closest('.chat-react-btn');
+        if (reactBtn) {
+            const msgEl = reactBtn.closest('.chat-message');
+            if (msgEl && msgEl.dataset.msgId) {
+                window.openReactionPicker(reactBtn, (emoji) => {
+                    window.socket.emit('chatReaction', { msgId: msgEl.dataset.msgId, emoji });
+                });
+            }
+            return;
+        }
+        const chip = e.target.closest('.chat-react-chip');
+        if (chip) {
+            const msgEl = chip.closest('.chat-message');
+            if (msgEl && msgEl.dataset.msgId && chip.dataset.emoji) {
+                window.socket.emit('chatReaction', { msgId: msgEl.dataset.msgId, emoji: chip.dataset.emoji });
+            }
+        }
+    });
+};
+
+// ==================== СБОР КЛИЕНТСКИХ ОШИБОК ====================
+// window.onerror + unhandledrejection → POST /api/client-log → error.log
+// с пометкой [client]. Никогда не бросает исключений сам и не зацикливается:
+// не более одного POST в 5 секунд (уходит последний отчёт).
+(function() {
+    let lastSent = 0;
+    let pending = null;
+    let timer = null;
+
+    function flush() {
+        timer = null;
+        if (!pending) return;
+        const body = pending;
+        pending = null;
+        lastSent = Date.now();
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            // CSRF добавляем вручную: _origFetch — сырой fetch без обёртки
+            if (window._csrfToken) headers['X-CSRF-Token'] = window._csrfToken;
+            const opts = { method: 'POST', headers, body: JSON.stringify(body), keepalive: true };
+            const doSend = (f) => { try { f('/api/client-log', opts).catch(() => {}); } catch (_) {} };
+            if (window._origFetch) doSend(window._origFetch);
+            else doSend(window.fetch.bind(window));
+        } catch (_) {}
+    }
+
+    function report(msg, src, line, stack) {
+        try {
+            pending = {
+                msg: String(msg || '').substring(0, 300),
+                src: String(src || '').substring(0, 200),
+                line: Number(line) || 0,
+                stack: String(stack || '').substring(0, 1000)
+            };
+            if (!pending.msg && !pending.stack) return;
+            if (!timer) {
+                const wait = Math.max(0, 5000 - (Date.now() - lastSent));
+                timer = setTimeout(flush, wait);
+            }
+        } catch (_) {}
+    }
+
+    window.addEventListener('error', (e) => {
+        if (e && (e.error || e.message)) {
+            report(e.message, e.filename, e.lineno, e.error && e.error.stack);
+        }
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+        const r = e && e.reason;
+        report(
+            (r && (r.message || String(r))) || 'unhandled rejection',
+            '', 0,
+            r && r.stack
+        );
+    });
+})();

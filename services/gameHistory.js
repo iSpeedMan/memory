@@ -152,4 +152,41 @@ function getHeadToHead(userId, otherId, callback) {
     );
 }
 
-module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats, getHeadToHead };
+// Серия побед (PvP): победа +1, поражение сброс в 0, ничья не меняет.
+// Бот-игры серию не трогают вовсе. Возвращает map id → текущая серия,
+// чтобы событие gameOver сразу показало свежие значения.
+function updateWinStreaks(p1Id, p1Score, p2Id, p2Score, callback) {
+    if (!p1Id || !p2Id || p1Id === 'bot_cpu' || p2Id === 'bot_cpu') return callback(null, {});
+    const upd = [];
+    if (p1Score > p2Score) {
+        upd.push({ id: p1Id, win: true });
+        upd.push({ id: p2Id, win: false });
+    } else if (p2Score > p1Score) {
+        upd.push({ id: p2Id, win: true });
+        upd.push({ id: p1Id, win: false });
+    } // ничья: только читаем
+
+    db.transaction(async (tx) => {
+        for (const u of upd) {
+            if (u.win) {
+                await tx.run(
+                    `UPDATE users SET win_streak = COALESCE(win_streak, 0) + 1,
+                        best_streak = MAX(COALESCE(best_streak, 0), COALESCE(win_streak, 0) + 1)
+                     WHERE id = ?`,
+                    [u.id]
+                );
+            } else {
+                await tx.run('UPDATE users SET win_streak = 0 WHERE id = ?', [u.id]);
+            }
+        }
+        const rows = await tx.all(
+            'SELECT id, COALESCE(win_streak, 0) AS streak FROM users WHERE id IN (?, ?)',
+            [p1Id, p2Id]
+        );
+        const map = {};
+        (rows || []).forEach(r => { map[String(r.id)] = r.streak || 0; });
+        return map;
+    }).then(map => callback(null, map)).catch(err => callback(err));
+}
+
+module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats, getHeadToHead, updateWinStreaks };

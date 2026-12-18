@@ -3874,3 +3874,157 @@ body.theme-light .chat-spoiler.chat-spoiler-revealed { background: rgba(0, 0, 0,
     top: 0;
     z-index: 5;
 }
+
+/* ==================== ONLINE COUNTER (в строке с «Начать игру») ==================== */
+.start-game-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+.start-game-row .start-game-main-btn { width: auto; flex: 1 1 auto; min-width: 0; }
+/* Квадратная «кнопка» счётчика онлайна — в стиле metro-btn (острые углы) */
+.online-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    min-width: 52px;
+    padding: 0 9px;
+    border-radius: 0;
+    background: var(--metro-surface);
+    border: 2px solid transparent;
+    font-size: 0.95rem;
+    color: var(--metro-text-dim);
+    cursor: default;
+    user-select: none;
+}
+.online-chip b { color: var(--metro-text); font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.online-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #16a34a;
+    box-shadow: 0 0 6px rgba(22, 163, 74, 0.7);
+    animation: online-pulse 2.4s ease-in-out infinite;
+}
+@keyframes online-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .online-dot { animation: none; }
+}
+
+/* ==================== РЕАКЦИИ В ЧАТАХ ==================== */
+.chat-react-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: .7rem;
+    padding: 2px 4px;
+    border-radius: 4px;
+    opacity: .55;
+    transition: opacity .15s, background .15s;
+    line-height: 1;
+}
+.chat-react-btn:hover { opacity: 1; background: rgba(255,255,255,.08); }
+
+.chat-react-row {
+    display: none;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 3px;
+}
+.chat-react-row.has-reactions { display: flex; }
+
+.chat-react-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-size: .72rem;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+}
+.chat-react-chip:hover { background: rgba(255, 255, 255, 0.14); }
+.chat-react-chip-self {
+    border-color: var(--accent-blue);
+    background: rgba(27, 161, 226, 0.18);
+}
+
+.chat-react-picker {
+    position: fixed;
+    z-index: var(--z-above-all);
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--metro-surface);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.chat-react-opt {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 1.05rem;
+    line-height: 1;
+    padding: 5px 7px;
+    border-radius: 6px;
+    transition: background .12s, transform .12s;
+}
+.chat-react-opt:hover { background: rgba(255, 255, 255, 0.12); transform: scale(1.15); }
+
+/* ==================== СЕРИЯ ПОБЕД 🔥 ==================== */
+.player-streak {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(240, 150, 9, 0.15);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+.pre-game-streak {
+    display: inline-flex;
+    align-items: center;
+    font-size: 1rem;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 4px;
+    background: rgba(240, 150, 9, 0.15);
+}
+.friend-streak-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.66rem;
+    font-weight: 700;
+    padding: 0 5px;
+    margin-left: 3px;
+    border-radius: 8px;
+    background: rgba(240, 150, 9, 0.18);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+/* ==================== GIFT MODAL (подарок монет) ==================== */
+.gift-friend-label {
+    font-size: 1rem;
+    margin: 0 0 12px;
+}
+.gift-balance-hint {
+    font-size: 0.85rem;
+    margin: -4px 0 10px;
+}
+.gift-modal-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+}
+.gift-modal-actions .metro-btn { flex: 1; }

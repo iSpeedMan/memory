@@ -95,7 +95,7 @@ window.buildChatMsg = function(msg) {
         ? `<button class="chat-edit-btn" title="${window.t('chat_edit') || 'Edit'}">✏️</button>` : '';
     const delBtn = (canDelete && msg.id)
         ? `<button class="chat-delete-btn" title="${window.t('chat_delete') || 'Delete'}">🗑️</button>` : '';
-    const actionsHtml = `<div class="chat-msg-actions">${replyBtn}${editBtn}${delBtn}</div>`;
+    const actionsHtml = `<div class="chat-msg-actions">${replyBtn}${editBtn}${delBtn}${msg.id ? window.reactionBtnHtml() : ''}</div>`;
     // Цитата (денормализована на сервере — исходное сообщение могло быть удалено)
     const replyHtml = (msg.reply && msg.reply.id)
         ? `<button type="button" class="chat-reply-quote" data-reply-id="${window.escHtml(msg.reply.id)}"><span class="chat-reply-quote-name">${window.escHtml(msg.reply.name || '')}</span><span class="chat-reply-quote-text">${window.escHtml(msg.reply.text || '')}</span></button>`
@@ -110,6 +110,7 @@ window.buildChatMsg = function(msg) {
         : '';
     el.innerHTML = `<button class="chat-profile-btn" data-username="${window.escHtml(msg.username || '')}" title="${window.t('view_profile') || 'Profile'}"><span class="chat-msg-avatar ${frameClass}">${window.escHtml(msg.avatar || '😶')}</span><span class="chat-msg-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(msg.username || '')}${titleHtml}</span></button><span class="chat-msg-text">${replyHtml}<span class="chat-msg-body">${window.renderChatText(msg.text || '')}${editedTag}</span></span>${actionsHtml}`;
     el.dataset.ts = String(window.parseChatTs ? (window.parseChatTs(msg.ts) || '') : (msg.ts || ''));
+    if (typeof window.initMessageReactions === 'function') window.initMessageReactions(el, msg.reactions);
     return el;
 };
 
@@ -201,6 +202,10 @@ window.setupChatDelegation = function(containerId) {
             if (msgEl) setupChatEditInPlace(msgEl, window.socket);
         }
     });
+    // Кнопка 😊 и чипы реакций — общая логика для лобби и игрового чата
+    if (typeof window.setupChatReactionDelegation === 'function') {
+        window.setupChatReactionDelegation(container);
+    }
 };
 
 // ==================== LOBBY CHAT ====================
@@ -335,6 +340,17 @@ window.socket.on('chatMessageEdited', (data) => {
             const editedTag = ` <em class="chat-msg-edited">${window.t('chat_edited') || '(edited)'}</em>`;
             const body = textEl.querySelector('.chat-msg-body') || textEl;
             body.innerHTML = window.renderChatText(data.newText || '') + editedTag;
+        }
+    });
+});
+
+// Реакции чата: сервер возвращает полностью состояние сообщения.
+// Один слушатель на оба контейнера (лобби и игровой чат) — msgId уникален.
+window.socket.on('chatReaction', (data) => {
+    if (!data || !data.msgId || !data.emoji) return;
+    document.querySelectorAll(`.chat-message[data-msg-id="${CSS.escape(data.msgId)}"]`).forEach(el => {
+        if (typeof window.applyChatReaction === 'function') {
+            window.applyChatReaction(el, data.emoji, data.username, data.reactions);
         }
     });
 });

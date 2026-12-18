@@ -23,6 +23,12 @@ window.socket.on('connect', () => {
 
 window.socket.on('hb_ack', () => {});
 
+// Счётчик онлайна (уникальные пользователи) рядом с кнопкой «Начать игру»
+window.socket.on('onlineCount', (data) => {
+    const num = document.getElementById('onlineCountNum');
+    if (num && data && typeof data.count === 'number') num.textContent = String(data.count);
+});
+
 window.socket.on('disconnect', (reason) => {
     console.log('Socket disconnected:', reason);
     if (heartbeatInterval) { clearInterval(heartbeatInterval); heartbeatInterval = null; }

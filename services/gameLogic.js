@@ -3,7 +3,7 @@ const logger = require('../utils/logger');
 const { getRoom, deleteRoom, markRoomsDirty, broadcastRoomsList } = require('./roomManager');
 const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
-const { addGameResult } = require('./gameHistory');
+const { addGameResult, updateWinStreaks } = require('./gameHistory');
 const { checkAndAward } = require('./achievementService');
 const questsService = require('./questsService');
 const { playBotTurn } = require('./botLogic');
@@ -296,21 +296,36 @@ function finishGame(io, room, roomId) {
     });
 
     debouncedInvalidateLeaderboard(io);
-    io.to(roomId).emit('gameOver', {
-        players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score })),
-        failedFlips: room.failedFlips || 0,
-        maxCombo: room.maxCombo || 0,
-        maxComboMultiplier: room.maxComboMultiplier || 1,
-        rematchKey,
-        isBotMatch: !!room.isBotMatch
-    });
-    cleanChatHistory(roomId);
-    // Освобождаем inGameUsers ДО удаления комнаты (пока есть доступ к players)
-    room.players.forEach(p => {
-        if (p.id && p.id !== 'bot_cpu') friendNotifier.setUserInGame(p.id, false);
-    });
-    deleteRoom(roomId);
-    broadcastRoomsList(io);
+    // Серия побед считается только в PvP. Обновление БД асинхронное, поэтому
+    // emit gameOver И ВСю очистку комнаты выполняем в его callback — иначе
+    // событие могло бы уйти в уже удалённую/очищенную комнату.
+    const sendGameOver = (streaks) => {
+        const payload = {
+            players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score })),
+            failedFlips: room.failedFlips || 0,
+            maxCombo: room.maxCombo || 0,
+            maxComboMultiplier: room.maxComboMultiplier || 1,
+            rematchKey,
+            isBotMatch: !!room.isBotMatch
+        };
+        if (streaks) payload.streaks = streaks;
+        io.to(roomId).emit('gameOver', payload);
+        cleanChatHistory(roomId);
+        // Освобождаем inGameUsers ДО удаления комнаты (пока есть доступ к players)
+        room.players.forEach(p => {
+            if (p.id && p.id !== 'bot_cpu') friendNotifier.setUserInGame(p.id, false);
+        });
+        deleteRoom(roomId);
+        broadcastRoomsList(io);
+    };
+    const fp1 = room.players[0], fp2 = room.players[1];
+    if (fp1 && fp2 && fp1.id !== 'bot_cpu' && fp2.id !== 'bot_cpu') {
+        updateWinStreaks(fp1.id, fp1.score, fp2.id, fp2.score, (_err, streaks) => {
+            sendGameOver(streaks || {});
+        });
+    } else {
+        sendGameOver(null);
+    }
 }
 
 async function throttleCardClick(userId) {

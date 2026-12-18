@@ -150,6 +150,7 @@ function localHandleCardClick(index) {
                     });
                 }
                 if (typeof window.playSnd === 'function') window.playSnd('tile-closed');
+                if (typeof window.deviceVibrate === 'function') window.deviceVibrate(30);
                 if (combo >= 2 && typeof window.showCombo === 'function') {
                     window.showCombo(Math.min(1 + (combo - 1) * 0.5, 3), false);
                 }

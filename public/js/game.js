@@ -8,10 +8,13 @@ let currentTurnPlayerId = null;
 let comboCounters = {};
 let prevScores = {};
 let _imgPreloadRunId = 0;
+// Серии побед игроков текущей партии (id → число), приходят в playerStats
+let _gameStreaks = {};
 
 const domCache = {
     p1Avatar: null, p1Name: null, p1Score: null, p1Title: null, p1Display: null,
     p2Avatar: null, p2Name: null, p2Score: null, p2Title: null, p2Display: null,
+    p1Streak: null, p2Streak: null,
     activePlayerName: null, comboPopup: null, comboMultiplier: null,
     scoreFloatContainer: null
 };
@@ -27,6 +30,8 @@ function initDomCache() {
     domCache.p2Score = document.getElementById('p2Score');
     domCache.p2Title = document.getElementById('p2Title');
     domCache.p2Display = document.getElementById('p2Display');
+    domCache.p1Streak = document.getElementById('p1Streak');
+    domCache.p2Streak = document.getElementById('p2Streak');
     domCache.activePlayerName = document.getElementById('activePlayerName');
     domCache.comboPopup = document.getElementById('comboPopup');
     domCache.comboMultiplier = document.getElementById('comboMultiplier');
@@ -217,6 +222,21 @@ function updateGameStatus(room, activeTurnId) {
         applyPlayerDisplay(domCache.p2Avatar, domCache.p2Name, p2, domCache.p2Display, domCache.p2Title);
         if (domCache.p2Score) domCache.p2Score.textContent = p2.score || 0;
     }
+    // Серия побед (🔥N) рядом с ником — показываем от 2 побед подряд
+    const streakTitle = window.t ? window.t('streak_title') : 'Win streak';
+    const setStreak = (el, pid) => {
+        if (!el) return;
+        const n = _gameStreaks[String(pid)] || 0;
+        if (n >= 2) {
+            el.textContent = `🔥${n}`;
+            el.title = streakTitle;
+            el.classList.remove('hidden');
+        } else {
+            el.classList.add('hidden');
+        }
+    };
+    setStreak(domCache.p1Streak, p1.id);
+    setStreak(domCache.p2Streak, p2 ? p2.id : null);
     if (domCache.p1Display) {
         domCache.p1Display.dataset.playerId = p1.id;
         domCache.p1Display.classList.toggle('active', activeTurnId === p1.id);
@@ -581,6 +601,13 @@ window.startGameLogic = function(data) {
     if (rematchBtn) rematchBtn.disabled = false;
 
     amISpectator = false;
+    // Свежие серии побед приходят в playerStats (id → {total, wins, winRate, streak})
+    if (data.playerStats && typeof data.playerStats === 'object') {
+        _gameStreaks = {};
+        for (const [pid, st] of Object.entries(data.playerStats)) {
+            _gameStreaks[String(pid)] = (st && Number(st.streak)) || 0;
+        }
+    }
     currentRoomCategory = data.room.category;
     currentGridSize = data.room.gridSize || 6;
     currentTotalPairs = data.room.totalPairs || 18;
@@ -656,6 +683,7 @@ safeOn('cardOpened', (data) => {
 safeOn('matchFound', (data) => {
     if (!data || !Array.isArray(data.indices) || !Array.isArray(data.players)) return;
     window.playSnd('tile-closed');
+    window.deviceVibrate && window.deviceVibrate(30);
     data.indices.forEach(index => {
         const card = board ? board.children[index] : null;
         if (card) {
@@ -814,10 +842,20 @@ safeOn('gameOver', (data) => {
         resultEl.textContent = winner ? `${window.t('win')} ${winner.name}` : window.t('draw');
     }
     if (scoresEl) {
+        // Свежие серии после матча (сервер считает их до отправки gameOver)
+        if (data.streaks && typeof data.streaks === 'object') {
+            for (const [pid, n] of Object.entries(data.streaks)) {
+                _gameStreaks[String(pid)] = Number(n) || 0;
+            }
+        }
+        const streakBadge = (pid) => {
+            const n = _gameStreaks[String(pid)] || 0;
+            return n >= 2 ? ` <span class="player-streak" title="${window.escHtml(window.t ? window.t('streak_title') : 'Win streak')}">🔥${n}</span>` : '';
+        };
         let html = '';
         if (p2) {
-            html += `<div class="score-row">${window.escHtml(p1.avatar||'😶')} <b>${window.escHtml(p1.name)}</b> — <span class="score-num">${Number(p1.score)}</span></div>
-            <div class="score-row">${window.escHtml(p2.avatar||'😶')} <b>${window.escHtml(p2.name)}</b> — <span class="score-num">${Number(p2.score)}</span></div>`;
+            html += `<div class="score-row">${window.escHtml(p1.avatar||'😶')} <b>${window.escHtml(p1.name)}</b>${streakBadge(p1.id)} — <span class="score-num">${Number(p1.score)}</span></div>
+            <div class="score-row">${window.escHtml(p2.avatar||'😶')} <b>${window.escHtml(p2.name)}</b>${streakBadge(p2.id)} — <span class="score-num">${Number(p2.score)}</span></div>`;
         }
         const labelCombo = window.t ? window.t('max_combo') : 'Max combo';
         const labelErrors = window.t ? window.t('errors_count') : 'Errors';

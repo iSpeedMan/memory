@@ -178,6 +178,7 @@ const announcementsRoutes = require('./routes/announcements');
 const shopRoutes          = require('./routes/shop');
 const dailyRewardRoutes   = require('./routes/dailyReward');
 const questsRoutes        = require('./routes/quests');
+const clientLogRoutes     = require('./routes/clientLog');
 
 const swaggerUi   = require('swagger-ui-express');
 const swaggerSpec = require('./docs/swagger');
@@ -240,6 +241,7 @@ app.use('/api/friends', friendsRoutes);
 app.use('/api/announcements', announcementsRoutes);
 app.use('/api/daily-reward', dailyRewardRoutes);
 app.use('/api/quests', questsRoutes);
+app.use('/api/client-log', clientLogRoutes);
 
 app.use((err, req, res, next) => {
     const status = err.status || err.statusCode || 500;
