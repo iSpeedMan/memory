@@ -246,7 +246,7 @@
         gift_ph_message: "e.g. great game!", gift_send: "🎁 Gift",
         gift_sent_toast: "Gift sent!", gift_err_amount: "Amount must be 1–1000 MC",
         gift_err_balance: "Not enough coins", gift_err_friend: "You can gift only to friends",
-        gift_toast_from: "Gift from"
+        gift_toast_from: "Gift from", gift_dm_notice: "Gift from {name}: +{n} MC"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_en = data; }

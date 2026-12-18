@@ -42,6 +42,7 @@ function getHistory(userId1, userId2, limit, callback, beforeId) {
                 dm.sent_at AS sentAt,
                 dm.is_read AS isRead,
                 dm.edited AS edited,
+                dm.kind AS kind,
                 dm.reply_to AS replyTo,
                 dm.reply_name AS replyName,
                 dm.reply_text AS replyText,
@@ -114,4 +115,21 @@ function deleteMessage(messageId, senderId, callback) {
     });
 }
 
-module.exports = { saveMessage, getHistory, markRead, getUnreadCounts, editMessage, deleteMessage };
+// Сервис-сообщение о подарке в переписке: kind='gift', content = JSON {amount, message}.
+// Хранится как обычное DM (учитывается в непрочитанных получателя), но клиент
+// рисует его центрированной строкой без кнопок.
+function saveGiftNotice(senderId, receiverId, amount, message, callback) {
+    const amt = parseInt(amount, 10);
+    if (!amt || amt < 1) return callback({ error: 'bad_amount' });
+    const note = (message || '').toString().trim().substring(0, 100);
+    db.run(
+        `INSERT INTO direct_messages (sender_id, receiver_id, content, kind) VALUES (?, ?, ?, 'gift')`,
+        [senderId, receiverId, JSON.stringify({ amount: amt, message: note })],
+        function (err) {
+            if (err) return callback({ error: 'database_error' });
+            callback({ success: true, messageId: this.lastID });
+        }
+    );
+}
+
+module.exports = { saveMessage, getHistory, markRead, getUnreadCounts, editMessage, deleteMessage, saveGiftNotice };

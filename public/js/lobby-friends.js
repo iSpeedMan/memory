@@ -43,6 +43,10 @@ document.addEventListener('click', (e) => {
     // панели: edit-in-place, confirm-кнопки), не считается внешним —
     // contains() для отсоединённого узла всегда false.
     if (!(e.target instanceof Node) || !e.target.isConnected) return;
+    // Клик внутри открытой модалки поверх панели (подарок, профиль и т.п.)
+    // — не внешний: панель не закрываем
+    const overlay = (e.target.closest && e.target.closest('.metro-modal')) || null;
+    if (overlay && !overlay.classList.contains('hidden')) return;
     const panel = document.getElementById('friendsModal');
     const btn = document.getElementById('friendsBtn');
     if (panel && btn && !panel.contains(e.target) && !btn.contains(e.target)) {
@@ -207,6 +211,26 @@ function openDmChat(friendId, friendName, friendAvatar) {
 }
 
 function createDmMsgEl(msg, forceMine) {
+    // Сервис-сообщение о подарке: центрированная строка вместо пузыря,
+    // без действий и реакций
+    if (msg.kind === 'gift') {
+        let amount = 0, note = '';
+        try {
+            const p = JSON.parse(msg.content || '{}');
+            amount = parseInt(p.amount, 10) || 0;
+            note = (p.message || '').toString();
+        } catch (_) {}
+        const svc = document.createElement('div');
+        svc.className = 'dm-service-msg';
+        svc.dataset.ts = String(window.parseChatTs ? (window.parseChatTs(msg.sentAt) || '') : (msg.sentAt || ''));
+        const label = (window.t('gift_dm_notice') || 'Gift from {name}: +{n} MC')
+            .replace('{name}', window.escHtml(msg.senderName || ''))
+            .replace('{n}', String(amount));
+        svc.innerHTML = `<span class="dm-service-pill">🎁 ${label}` +
+            (note ? ` <span class="dm-service-note">«${window.escHtml(note)}»</span>` : '') +
+            `</span>`;
+        return svc;
+    }
     const isMine = forceMine !== undefined ? forceMine : (msg.senderId !== currentDmFriendId);
     const div = document.createElement('div');
     div.className = `dm-msg ${isMine ? 'dm-msg-mine' : 'dm-msg-theirs'}`;
@@ -474,6 +498,18 @@ window.socket.on('dmMessage', (msg) => {
     const isOpen = friendsPanelOpen && currentDmFriendId === msg.senderId;
     // Звук входящего личного сообщения
     if (typeof window.playMsgSound === 'function') window.playMsgSound();
+    // Подарок: дружелюбный текст вместо JSON-содержимого
+    let giftText = null;
+    if (msg.kind === 'gift') {
+        let amount = 0, note = '';
+        try {
+            const p = JSON.parse(msg.content || '{}');
+            amount = parseInt(p.amount, 10) || 0;
+            note = (p.message || '').toString();
+        } catch (_) {}
+        giftText = `🎁 ${window.t('gift_toast_from') || 'Gift from'} ${msg.senderName || ''}: +${amount} MC` +
+            (note ? ` — «${note.substring(0, 60)}»` : '');
+    }
     if (isOpen) {
         appendDmMessage(msg, false);
         window.socket.emit('markDmRead', { friendId: msg.senderId });
@@ -481,16 +517,21 @@ window.socket.on('dmMessage', (msg) => {
         dmUnreadMap.set(msg.senderId, (dmUnreadMap.get(msg.senderId) || 0) + 1);
         updateFriendsBadge();
         if (friendsPanelOpen) renderFriendsList();
-        if (typeof window.showToast === 'function') window.showToast(`💬 ${window.escHtml(msg.senderName)}: ${window.escHtml(msg.content.substring(0, 50))}`);
+        if (typeof window.showToast === 'function') {
+            window.showToast(giftText || `💬 ${window.escHtml(msg.senderName)}: ${window.escHtml(msg.content.substring(0, 50))}`);
+        }
         // Вкладка в фоне — системное уведомление
         if (typeof window.showPageNotification === 'function') {
-            window.showPageNotification(msg.senderName || 'Metro Memory', (msg.content || '').substring(0, 80));
+            window.showPageNotification(msg.senderName || 'Metro Memory', giftText || (msg.content || '').substring(0, 80));
         }
     }
 });
 
 window.socket.on('dmSent', (msg) => {
-    if (currentDmFriendId !== null) appendDmMessage(msg, true);
+    // receiverId есть у сервис-сообщений (подарок): не рисуем в чужом диалоге
+    if (currentDmFriendId !== null && (!msg.receiverId || msg.receiverId === currentDmFriendId)) {
+        appendDmMessage(msg, true);
+    }
 });
 
 let _dmHasMore = false;
@@ -826,14 +867,9 @@ if (_giftSendBtn) _giftSendBtn.onclick = sendGift;
 const _giftCancelBtn = document.getElementById('giftCancelBtn');
 if (_giftCancelBtn) _giftCancelBtn.onclick = closeGiftModal;
 
-// Полученный подарок: тост от имени дарителя (баланс обновит coinsUpdate)
-window.socket.on('coinsGift', (data) => {
-    if (!data || !data.amount) return;
-    const msg = (window.t('gift_toast_from') || 'Gift from') + ` ${data.fromName || '?'}: +${data.amount} MC` +
-        (data.message ? ` — «${String(data.message).substring(0, 80)}»` : '');
-    if (typeof window.showToast === 'function') window.showToast(msg);
-    if (typeof window.playMsgSound === 'function') window.playMsgSound();
-});
+// Подарок получен: весь UX (тост, звук, бейдж непрочитанных, системное
+// уведомление, сервис-строка в чате) обрабатывает слушатель dmMessage
+// для сообщений kind='gift' — здесь дублировать нечего.
 
 const _inviteSel = document.getElementById('inviteFriendSelect');
 if (_inviteSel) _inviteSel.onchange = function() {

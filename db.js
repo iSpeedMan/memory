@@ -255,6 +255,7 @@ if (conf.dbType === 'sqlite') {
             reply_to INTEGER,
             reply_name TEXT,
             reply_text TEXT,
+            kind TEXT DEFAULT 'text',
             sent_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`);
         db.run('CREATE INDEX IF NOT EXISTS idx_dm_conv ON direct_messages(sender_id, receiver_id)');
@@ -269,6 +270,7 @@ if (conf.dbType === 'sqlite') {
                 ['reply_to',   'ALTER TABLE direct_messages ADD COLUMN reply_to INTEGER'],
                 ['reply_name', 'ALTER TABLE direct_messages ADD COLUMN reply_name TEXT'],
                 ['reply_text', 'ALTER TABLE direct_messages ADD COLUMN reply_text TEXT'],
+                ['kind',        "ALTER TABLE direct_messages ADD COLUMN kind TEXT DEFAULT 'text'"],
             ].forEach(([name, sql]) => {
                 if (!existing.has(name)) db.run(sql);
             });
@@ -492,6 +494,7 @@ if (conf.dbType === 'sqlite') {
         reply_to INT NULL,
         reply_name VARCHAR(64) NULL,
         reply_text VARCHAR(180) NULL,
+        kind VARCHAR(20) DEFAULT 'text',
         sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_dm_conv (sender_id, receiver_id),
         INDEX idx_dm_recv (receiver_id, is_read)
@@ -586,6 +589,7 @@ if (conf.dbType === 'sqlite') {
         ['direct_messages', 'reply_to', 'INT NULL'],
         ['direct_messages', 'reply_name', 'VARCHAR(64) NULL'],
         ['direct_messages', 'reply_text', 'VARCHAR(180) NULL'],
+        ['direct_messages', 'kind', "VARCHAR(20) DEFAULT 'text'"],
         ['leaderboard', 'user_id', 'INT NULL']
     ];
     mysqlColumns.forEach(([table, column, definition]) => {

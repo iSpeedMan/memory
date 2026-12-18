@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { sendRequest, acceptRequest, declineRequest, removeFriend, getFriends, getPendingRequests, getOutgoingRequests, areFriends } = require('../services/friendsService');
 const coinsService = require('../services/coinsService');
+const dmService = require('../services/dmService');
 const { getLang } = require('../middleware/auth');
 const i18n = require('../public/js/i18n.js');
 
@@ -114,6 +115,25 @@ router.post('/gift', auth, (req, res) => {
             notifyUser(req.session.userId, 'coinsUpdate', { coins: result.senderCoins, delta: -amount, reason: 'gift_out' });
             notifyUser(friendId, 'coinsUpdate', { coins: result.receiverCoins, delta: amount, reason: 'gift_in' });
             res.json({ success: true, coins: result.senderCoins });
+            // Сервис-сообщение о подарке в личной переписке (персистентное).
+            // Не критично для подарка: при ошибке просто пропускаем.
+            // Callback dmService — одноаргументный: { error } | { success, messageId }.
+            dmService.saveGiftNotice(req.session.userId, friendId, amount, message, (nRes) => {
+                if (!nRes || nRes.error || !nRes.messageId) return;
+                const notice = {
+                    id: nRes.messageId,
+                    senderId: req.session.userId,
+                    receiverId: friendId,
+                    senderName: req.session.username,
+                    senderAvatar: req.session.avatar || '😶',
+                    content: JSON.stringify({ amount, message }),
+                    sentAt: new Date().toISOString(),
+                    kind: 'gift',
+                    reply: null
+                };
+                notifyUser(friendId, 'dmMessage', notice);
+                notifyUser(req.session.userId, 'dmSent', notice);
+            });
         });
     });
 });

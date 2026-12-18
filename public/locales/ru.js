@@ -246,7 +246,7 @@
         gift_ph_message: "Например: за отличную игру!", gift_send: "🎁 Подарить",
         gift_sent_toast: "Подарок отправлен!", gift_err_amount: "Сумма от 1 до 1000 MC",
         gift_err_balance: "Недостаточно монет", gift_err_friend: "Подарок можно отправить только другу",
-        gift_toast_from: "Подарок от"
+        gift_toast_from: "Подарок от", gift_dm_notice: "Подарок от {name}: +{n} MC"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_ru = data; }
