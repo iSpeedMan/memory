@@ -6,6 +6,7 @@ let currentCategoryEmojis = null;
 let amISpectator = false;
 let currentTurnPlayerId = null;
 let comboCounters = {};
+let _moveStats = {}; // точность игрока: { attemptsKey: { matches, errors } }
 let prevScores = {};
 let _imgPreloadRunId = 0;
 // Серии побед игроков текущей партии (id → число), приходят в playerStats
@@ -35,6 +36,10 @@ function initDomCache() {
     domCache.activePlayerName = document.getElementById('activePlayerName');
     domCache.comboPopup = document.getElementById('comboPopup');
     domCache.comboMultiplier = document.getElementById('comboMultiplier');
+    domCache.comboContainer = document.getElementById('comboContainer');
+    domCache.comboTrack = document.querySelector('#comboContainer .combo-track');
+    domCache.p1Combo = document.getElementById('p1Combo');
+    domCache.p2Combo = document.getElementById('p2Combo');
     domCache.scoreFloatContainer = document.getElementById('scoreFloatContainer');
 }
 
@@ -184,10 +189,12 @@ function updateGameStatus(room, activeTurnId) {
     currentTurnPlayerId = activeTurnId;
     comboCounters = {};
     prevScores = {};
+    _moveStats = {};
     room.players.forEach(p => {
         comboCounters[String(p.id)] = 0;
         prevScores[String(p.id)] = p.score || 0;
     });
+    resetComboUi();
     const GAME_FRAME_CLASSES = ['frame-silver','frame-gold','frame-neon','frame-champion','frame-ember'];
 
     function applyPlayerDisplay(avatarEl, nameEl, player, tileEl, titleEl) {
@@ -319,8 +326,80 @@ function showCombo(multiplier, isBot) {
     if (isBot) domCache.comboPopup.classList.add('bot');
     void domCache.comboPopup.offsetWidth;
     domCache.comboPopup.classList.add('show');
+    // Растущий тон: каждый уровень комбо звучит выше предыдущего
+    const sndEl = document.getElementById('snd-combo');
+    if (sndEl) sndEl.playbackRate = 1 + (level - 1) * 0.12;
     window.playSnd('combo');
-    setTimeout(() => { domCache.comboPopup.classList.remove('show'); }, 2600);
+    // Трек уровней: подсвечиваем достигнутые ступени на время показа бейджа
+    if (domCache.comboContainer) domCache.comboContainer.classList.add('combo-live');
+    if (domCache.comboTrack) {
+        domCache.comboTrack.querySelectorAll('.combo-step').forEach(step => {
+            const lvl = Number(step.dataset.level) || 0;
+            step.classList.toggle('lit', lvl <= level);
+            step.classList.toggle('current', lvl === level);
+        });
+    }
+    // Сбрасываем старый таймер, иначе быстрый следующий комбо гасится предыдущим
+    clearTimeout(showCombo._hideTimer);
+    showCombo._hideTimer = setTimeout(() => {
+        domCache.comboPopup.classList.remove('show');
+        if (domCache.comboContainer) domCache.comboContainer.classList.remove('combo-live');
+    }, 2600);
+}
+
+// Вспомогательная UI-логика комбо: трек, бейдж на тайле, искры, последняя пара
+function resetComboUi() {
+    if (domCache.comboPopup) domCache.comboPopup.classList.remove('show', 'bot', 'combo-level-1', 'combo-level-2', 'combo-level-3', 'combo-level-4');
+    if (domCache.comboContainer) domCache.comboContainer.classList.remove('combo-live');
+    if (domCache.comboTrack) domCache.comboTrack.querySelectorAll('.combo-step').forEach(step => step.classList.remove('lit', 'current'));
+    if (domCache.p1Combo) domCache.p1Combo.classList.add('hidden');
+    if (domCache.p2Combo) domCache.p2Combo.classList.add('hidden');
+    document.querySelectorAll('.card.last-pair').forEach(c => c.classList.remove('last-pair'));
+}
+
+function updatePlayerComboBadge(playerKey, multiplier) {
+    const isP1Tile = domCache.p1Display && String(domCache.p1Display.dataset.playerId) === playerKey;
+    const el = isP1Tile ? domCache.p1Combo : domCache.p2Combo;
+    const other = isP1Tile ? domCache.p2Combo : domCache.p1Combo;
+    if (other) other.classList.add('hidden');
+    if (!el) return;
+    const label = multiplier % 1 === 0 ? `×${multiplier}` : `×${multiplier.toFixed(1)}`;
+    el.textContent = `⚡${label}`;
+    el.className = `player-combo combo-badge-lvl-${getComboLevel(multiplier)}`;
+    el.classList.remove('hidden');
+}
+
+// Искры совпадения — в общий оверлей (карты с overflow:hidden их обрезали бы)
+function spawnMatchSparks(card, color) {
+    const layer = domCache.scoreFloatContainer;
+    if (!layer || !card) return;
+    const cr = layer.getBoundingClientRect();
+    const r = card.getBoundingClientRect();
+    const cx = r.left - cr.left + r.width / 2;
+    const cy = r.top - cr.top + r.height / 2;
+    for (let i = 0; i < 6; i++) {
+        const s = document.createElement('span');
+        s.className = 'match-spark';
+        const ang = (Math.PI * 2 * i) / 6 + Math.random() * 0.6;
+        const dist = 24 + Math.random() * 28;
+        s.style.left = `${Math.round(cx)}px`;
+        s.style.top = `${Math.round(cy)}px`;
+        s.style.setProperty('--dx', `${Math.round(Math.cos(ang) * dist)}px`);
+        s.style.setProperty('--dy', `${Math.round(Math.sin(ang) * dist)}px`);
+        s.style.background = color || '#ffd700';
+        layer.appendChild(s);
+        setTimeout(() => s.remove(), 650);
+    }
+}
+
+// Когда осталась единственная пара — подсвечиваем обе карты
+function updateLastPairHighlight() {
+    if (!board) return;
+    const unmatched = [...board.children].filter(c => !c.classList.contains('matched'));
+    board.querySelectorAll('.card.last-pair').forEach(c => {
+        if (!unmatched.includes(c)) c.classList.remove('last-pair');
+    });
+    if (unmatched.length === 2) unmatched.forEach(c => c.classList.add('last-pair'));
 }
 
 function showScoreFloat(playerId, delta, isCombo) {
@@ -690,6 +769,7 @@ safeOn('matchFound', (data) => {
             const back = card.querySelector('.card-back');
             if (back) { back.style.borderColor = data.matchColor; back.style.color = data.matchColor; }
             card.classList.add('matched');
+            spawnMatchSparks(card, data.matchColor);
         }
     });
     const turnKey = String(currentTurnPlayerId);
@@ -705,6 +785,8 @@ safeOn('matchFound', (data) => {
             const comboNow = (comboCounters[turnKey] || 0) + 1;
             showScoreFloat(p.id, delta, comboNow >= 2);
             pulseScore(isP1);
+            const mStats = _moveStats[turnKey] || (_moveStats[turnKey] = { matches: 0, errors: 0 });
+            mStats.matches++;
         }
     });
     if (turnKey && comboCounters[turnKey] !== undefined) {
@@ -713,8 +795,10 @@ safeOn('matchFound', (data) => {
         if (combo >= 2) {
             const multiplier = Math.min(1 + (combo - 1) * 0.5, 3);
             showCombo(multiplier, turnKey === 'bot_cpu');
+            updatePlayerComboBadge(turnKey, multiplier);
         }
     }
+    updateLastPairHighlight();
 });
 
 safeOn('matchFailed', (data) => {
@@ -722,6 +806,13 @@ safeOn('matchFailed', (data) => {
     unflipCards(data.indices);
     const turnKey = String(currentTurnPlayerId);
     if (turnKey && comboCounters[turnKey] !== undefined) comboCounters[turnKey] = 0;
+    const mStats = _moveStats[turnKey] || (_moveStats[turnKey] = { matches: 0, errors: 0 });
+    mStats.errors++;
+    if (domCache.p1Combo) domCache.p1Combo.classList.add('hidden');
+    if (domCache.p2Combo) domCache.p2Combo.classList.add('hidden');
+    if (domCache.comboTrack) {
+        domCache.comboTrack.querySelectorAll('.combo-step.current').forEach(s => s.classList.remove('current'));
+    }
 });
 
 safeOn('turnChanged', (activePlayerId) => {
@@ -802,6 +893,7 @@ safeOn('gameOver', (data) => {
     clearRematchTimer();
     _rematchKey = null;
     hideReconnectOverlay();
+    resetComboUi();
     const p1 = data.players[0], p2 = data.players[1];
     let isWin = false, isLose = false, isDraw = false;
     const amIP1 = p1 && String(p1.id) === String(window.currentUserId);
@@ -860,6 +952,18 @@ safeOn('gameOver', (data) => {
         const labelCombo = window.t ? window.t('max_combo') : 'Max combo';
         const labelErrors = window.t ? window.t('errors_count') : 'Errors';
         html += `<div class="game-over-stat-row">🔥 ${labelCombo}: <b>×${data.maxComboMultiplier || 1}</b><span class="game-over-stat-sep"></span>❌ ${labelErrors}: <b>${data.failedFlips || 0}</b></div>`;
+        // Точность каждого игрока: доля успешных вскрытий пар
+        if (p2) {
+            const labelAcc = window.t ? window.t('game_over_accuracy') : 'Accuracy';
+            const accRow = (pl) => {
+                const st = _moveStats[String(pl.id)];
+                const total = st ? st.matches + (st.errors || 0) : 0;
+                if (!total) return '';
+                const acc = Math.round((st.matches / total) * 100);
+                return `<div class="game-over-acc-row"><span class="game-over-acc-player">${window.escHtml(pl.avatar||'😶')} ${window.escHtml(pl.name)}</span><span class="game-over-acc-val">${labelAcc}: <b>${acc}%</b> (${st.matches}/${total})</span></div>`;
+            };
+            html += accRow(p1) + accRow(p2);
+        }
         scoresEl.innerHTML = html;
     }
 

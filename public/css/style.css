@@ -260,20 +260,33 @@ body {
 .metro-user-bar {
     display: flex;
     align-items: center;
-    gap: var(--spacing-s);
+    gap: 8px;
 }
 
+/* Плоские Metro-плитки: без серой обводки, единая высота */
 .metro-user-bar button, .metro-user-bar div{
-    border: 2px solid var(--metro-surface-hover);
+    border: none;
 }
+
+.metro-user-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 12px;
+}
+
+.metro-user-bar button:hover, .user-profile-trigger:hover { filter: brightness(1.18); }
 
 .user-profile-trigger {
     display: flex;
     align-items: center;
     background: var(--accent-blue);
-    padding: 7.5px 5px;
+    padding: 8px 10px;
+    min-height: 44px;
     cursor: pointer;
-    transition: transform 0.1s;
+    transition: transform 0.1s, filter 0.2s;
     position: relative;
 }
 .user-profile-trigger:active { transform: scale(0.96); }
@@ -610,16 +623,33 @@ body.bg-custom-color .metro-board {
     justify-content: center;
     align-items: center;
     flex-shrink: 0;
-    padding: 4px 0;
+    gap: 10px;
+    padding: 8px 0 4px;
 }
-.gameScreenBtn .mt-l { 
-    margin-top: 0; 
-    margin-left: 2.5px; 
+.gameScreenBtn .mt-l {
+    margin-top: 0;
+    margin-left: 0;
 }
 
-.gameScreenBtn #muteBtn-game, .game-chat-btn{
-    margin-left: 5px;
+/* Плоские плитки игрового экрана: выход акцентно-красный, чат/звук — квадраты */
+.gameScreenBtn > button {
+    min-height: 46px;
+    border-radius: 0;
 }
+#exitLobbyBtn {
+    width: auto;
+    flex: 0 1 240px;
+    padding: 12px 18px;
+}
+.gameScreenBtn #muteBtn-game, .gameScreenBtn .game-chat-btn{
+    width: 56px;
+    min-height: 46px;
+    padding: 0;
+    margin-left: 0;
+    font-size: 1.15rem;
+    flex-shrink: 0;
+}
+.gameScreenBtn > button:hover { filter: brightness(1.18); }
 
 .metro-modal {
     position: fixed;
@@ -991,9 +1021,8 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     flex: 0 0 auto;
     height: 48px;
     margin: 0 0 2px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: grid;
+    place-items: center;
     pointer-events: none;
     position: relative;
     overflow: hidden;
@@ -1082,6 +1111,89 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 .combo-popup.bot { border-left-color: var(--accent-orange); }
 .combo-popup.bot .combo-label::before { content: '🤖 '; letter-spacing: 0; }
 
+/* Трек уровней: стекается с бейджем в одной grid-ячейке (каждый — по центру);
+   зажжённые ступени сохраняются на партию */
+.combo-track,
+.combo-popup {
+    grid-area: 1 / 1;
+}
+.combo-track {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 4px 16px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 999px;
+    transition: opacity 0.25s ease;
+}
+.combo-container.combo-live .combo-track { opacity: 0; }
+.combo-step {
+    display: inline-block;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: rgba(255,255,255,0.16);
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    transition: color 0.3s ease, transform 0.3s ease, text-shadow 0.3s ease;
+}
+.combo-step[data-level="1"].lit { color: #4fc3f7; }
+.combo-step[data-level="2"].lit { color: #66d97a; }
+.combo-step[data-level="3"].lit { color: #ffb74d; }
+.combo-step[data-level="4"].lit { color: #ffd700; }
+.combo-step.current {
+    transform: scale(1.2);
+    text-shadow: 0 0 14px currentColor;
+}
+
+/* Мини-бейдж серии на тайле игрока (⚡×N) */
+.player-combo {
+    font-size: 0.8rem;
+    font-weight: 800;
+    color: #ffd700;
+    text-shadow: 0 0 8px rgba(255, 215, 0, 0.4);
+    white-space: nowrap;
+}
+
+/* Искры при совпадении пары (рисуются в общем оверлее) */
+.match-spark {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 5;
+    animation: sparkBurst 0.6s ease-out forwards;
+}
+@keyframes sparkBurst {
+    0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+    20%  { opacity: 1; }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))) scale(0); }
+}
+
+/* Пульс единственной оставшейся пары */
+.card.last-pair .card-inner {
+    animation: lastPairPulse 1.6s ease-in-out infinite;
+}
+@keyframes lastPairPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 215, 0, 0); }
+    50%      { box-shadow: 0 0 14px 2px rgba(255, 215, 0, 0.45); }
+}
+
+/* Строки точности в итогах игры */
+.game-over-acc-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+    font-size: 0.85rem;
+    color: var(--metro-text-dim);
+}
+.game-over-acc-row b { color: var(--metro-text); }
+.game-over-acc-player { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-over-acc-val { white-space: nowrap; }
+
 /* ====================== SCORE FLOAT ====================== */
 .score-float-container {
     position: absolute;
@@ -1136,17 +1248,35 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 @media (max-width: 850px) {
     .metro-grid-lobby { grid-template-columns: minmax(0, 1fr) }
     .metro-header { flex-direction: column; align-items: flex-start; }
-    .metro-user-bar { 
-        width: 100%; 
-        gap: unset;
-        align-items: normal;
-        justify-content: unset; 
+
+    /* Заголовок слева, выход справа — одна строка */
+    .metro-header { position: relative; }
+    .metro-header > div:first-child { padding-right: 132px; }
+    #logoutBtn {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: auto;
+        margin: 0;
+        padding: 10px 16px;
+        min-height: 44px;
     }
 
-    .metro-user-bar button, .metro-user-bar div{
+    /* Плитки пользователя — компактный переносимый ряд */
+    .metro-user-bar {
         width: 100%;
-        margin: 0 1px;
-        padding: 7px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: stretch;
+    }
+    .metro-user-bar > button, .metro-user-bar > div {
+        width: auto;
+        flex: 1 1 0;
+        min-width: 50px;
+        max-width: 110px;
+        margin: 0;
+        padding: 12px 4px;
     }
 
     .mobile-only { display: block !important; }
@@ -1247,6 +1377,8 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 
     .combo-container { height: 42px; }
     .combo-popup { min-height: 34px; padding: 3px 12px 3px 10px; gap: 8px; }
+    .combo-track { gap: 10px; padding: 2px 10px; }
+    .combo-step { font-size: 0.72rem; }
     .combo-multiplier { font-size: 1.5rem; }
     .combo-label { font-size: 0.6rem; letter-spacing: 0.18em; }
     .metro-user-bar div { padding: 5px; }
@@ -1260,9 +1392,10 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     .game-over-icon { font-size: 3.5rem; }
     .header-btn-label { display: none; }
 
-    .gameScreenBtn .exit-lobby, .gameScreenBtn .game-chat-btn, .gameScreenBtn .btn-muted{
-        padding: 12px 5px;
-}
+    #logoutBtn { padding: 10px 12px; }
+
+    #exitLobbyBtn { flex: 1 1 auto; padding: 12px 8px; }
+    .gameScreenBtn #muteBtn-game, .gameScreenBtn .game-chat-btn { width: 52px; min-height: 46px; }
 }
 
 @media (max-width: 450px) {
@@ -2652,8 +2785,11 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     padding: 16px 16px 12px; border-bottom: 1px solid var(--metro-surface-hover, #333); flex-shrink: 0;
 }
 .friends-modal-header .metro-subtitle { margin: 0; font-size: 1.1rem; letter-spacing: -.5px; }
+.friends-modal-header .friends-title { font-size: 1.6rem; letter-spacing: -.5px; }
 
-@media (max-width: 600px) {
+/* ≤850: друзья открываются на весь экран и выглядят как остальные окна
+   (центрированная колонка 450px, «ручка» сверху, как у модалок) */
+@media (max-width: 850px) {
     .friends-modal {
         top: 0; left: 0; right: 0; bottom: 0;
         width: 100%; height: 100%;
@@ -2662,12 +2798,43 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
         box-shadow: none;
         background: var(--metro-bg, #000);
     }
+    .friends-modal-inner {
+        width: 100%;
+        max-width: 450px;
+        margin: 0 auto;
+        padding: var(--spacing-m);
+    }
+    .friends-modal-inner::before {
+        content: '';
+        display: block;
+        width: 40px;
+        height: 4px;
+        background: var(--metro-surface-hover);
+        border-radius: 2px;
+        margin: 0 auto 12px;
+        flex-shrink: 0;
+    }
     .friends-modal-header {
-        padding: 20px 16px 14px;
+        padding: 0 0 12px;
     }
-    .friends-modal-header::before {
-        display: none;
+    .friends-modal-header .friends-title { font-size: 2.2rem; }
+    /* Единая кнопка закрытия — в углу экрана, как у остальных окон.
+       ID-селектор перекрывает .metro-btn-icon (его скругления и тусклый цвет) */
+    #closeFriendsBtn {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 48px;
+        height: 48px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.2rem;
+        color: var(--metro-text);
+        background: var(--metro-surface);
+        border-radius: 0;
     }
+    #closeFriendsBtn:hover { background: var(--metro-surface-hover); }
 }
 .metro-btn-icon {
     background: none; border: none; color: var(--text-dim, #888);
@@ -4126,3 +4293,70 @@ body.theme-light .chat-spoiler.chat-spoiler-revealed { background: rgba(0, 0, 0,
    Фолбэк для старых браузеров — базовое width:100% сохраняется. */
 .board-wrapper { container-type: size; }
 .metro-board { width: min(100%, 100cqh); }
+
+/* ====================== ACHIEVEMENT PROGRESS (профиль) ====================== */
+.ach-progress {
+    height: 4px;
+    margin-top: 8px;
+    border-radius: 2px;
+    background: rgba(255,255,255,0.08);
+    overflow: hidden;
+}
+.ach-progress-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #1ba1e2, #4fc3f7);
+    transition: width 0.4s ease;
+}
+.ach-progress-num {
+    font-size: 0.68rem;
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==================== ЕДИНАЯ КНОПКА ЗАКРЫТИЯ ОКОН (≤850) ====================
+   Все окна закрываются кнопкой в верхнем правом углу — там же, где в лобби
+   появляется кнопка выхода. Текст «close» прячется, рисуется ✕ (::after). */
+@keyframes mmFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+@media (max-width: 850px) {
+    #closeChatBtn, #closeLeaderboardBtn, #closeProfileBtn,
+    #closeServerInfoBtn, #closePublicProfileBtn, #closeAdminModalBtn, #closeStartGameBtn {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        width: 48px;
+        height: 48px;
+        min-height: 48px;
+        padding: 0;
+        margin: 0;
+        font-size: 0;
+        background: var(--metro-surface);
+        border: none;
+        z-index: calc(var(--z-modal) + 5);
+    }
+    #closeChatBtn::after, #closeLeaderboardBtn::after, #closeProfileBtn::after,
+    #closeServerInfoBtn::after, #closePublicProfileBtn::after, #closeAdminModalBtn::after, #closeStartGameBtn::after {
+        content: '✕';
+        font-size: 1.2rem;
+        color: var(--metro-text);
+    }
+    /* Вход окон — только прозрачность: transform в slideUp делает position:fixed
+       привязанным к анимируемому родителю, и кнопки «прыгают» из центра в угол */
+    .metro-modal-content, .leaderboard-inner, #lobbyChatWrapper {
+        animation-name: mmFadeIn;
+    }
+    /* В профиле рядом с закрытием — сохранение (видна на вкладке настроек) */
+    #saveProfileBtn {
+        position: fixed;
+        top: 12px;
+        right: 72px;
+        width: auto;
+        min-height: 48px;
+        padding: 0 18px;
+        margin: 0;
+        z-index: calc(var(--z-modal) + 5);
+    }
+}

@@ -7,7 +7,7 @@ const { authLimiter, registerLimiter } = require('../middleware/rateLimit');
 const { sendMail } = require('../services/mailService');
 const { escHtml } = require('../utils/helpers');
 const { getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats } = require('../services/gameHistory');
-const { getUserAchievements, getAllWithStatus } = require('../services/achievementService');
+const { getUserAchievements, getAllWithStatus, getProgress } = require('../services/achievementService');
 const i18n = require('../public/js/i18n.js');
 const conf = require('../conf');
 const logger = require('../utils/logger');
@@ -292,6 +292,15 @@ router.get('/achievements', (req, res) => {
     if (!req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
     getAllWithStatus(req.session.userId, (achievements) => {
         res.json(achievements);
+    });
+});
+
+// Прогресс по счётным достижениям (для полос в профиле)
+router.get('/profile/achievements/progress', (req, res) => {
+    if (!req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
+    getProgress(req.session.userId, (err, progress) => {
+        if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+        res.json(progress || {});
     });
 });
 

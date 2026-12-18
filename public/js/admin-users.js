@@ -24,6 +24,7 @@ async function loadAdminUsers() {
                 </div>
                 <div class="metro-btn-group">
                     ${muteBtn}
+                    <button class="metro-btn ${u.is_admin ? 'accent-purple' : 'secondary'}" data-user-admin="${u.id}" title="${window.t('set_admin')}">👑</button>
                     <button class="metro-btn secondary" data-user-edit="${idx}">✏️</button>
                     <button class="metro-btn danger" data-user-delete="${u.id}">🗑️</button>
                     <button class="metro-btn accent-orange admin-coins-btn" data-user-id="${u.id}" title="${window.t('admin_coins_award_btn')}">🪙</button>
@@ -42,6 +43,8 @@ async function loadAdminUsers() {
             const unmuteBtn = e.target.closest('[data-user-unmute]');
             const coinsBtn = e.target.closest('.admin-coins-btn');
             const coinsSubmit = e.target.closest('.admin-coins-submit');
+            const adminToggle = e.target.closest('[data-user-admin]');
+            if (adminToggle) toggleUserAdmin(Number(adminToggle.dataset.userAdmin));
             if (editBtn) {
                 const u = usersData[Number(editBtn.dataset.userEdit)];
                 if (u) editUser(u.id, u.username, u.email || '', u.is_admin);
@@ -87,6 +90,25 @@ async function loadAdminUsers() {
             }
         };
     } catch(e) { console.error(e); }
+}
+
+// Переключение админ-прав одним кликом (👑 в списке)
+async function toggleUserAdmin(id) {
+    const u = usersData.find(x => Number(x.id) === id);
+    if (!u) return;
+    if (String(u.id) === String(window.currentUserId)) { alert(window.t('admin_self_toggle_forbidden')); return; }
+    const msgKey = u.is_admin ? 'admin_revoke_confirm' : 'admin_grant_confirm';
+    if (!confirm(window.t(msgKey).replace('{name}', u.username))) return;
+    try {
+        const res = await fetch(`/api/admin/users/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u.username, email: u.email || '', is_admin: u.is_admin ? 0 : 1 })
+        });
+        const data = await res.json();
+        if (data.success) loadAdminUsers();
+        else alert(data.error || window.t('generic_error'));
+    } catch (e) { alert(window.t('generic_error')); }
 }
 
 function editUser(id, username, email, is_admin) {

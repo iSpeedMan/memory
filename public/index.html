@@ -191,6 +191,7 @@
                             <span id="p1Score" class="player-score">0</span>
                             <span id="p1Title" class="game-title-badge hidden"></span>
                             <span id="p1Streak" class="player-streak hidden"></span>
+                            <span id="p1Combo" class="player-combo hidden"></span>
                         </div>
                     </div>
                 </div>
@@ -207,12 +208,19 @@
                             <span id="p2Score" class="player-score">0</span>
                             <span id="p2Title" class="game-title-badge hidden"></span>
                             <span id="p2Streak" class="player-streak hidden"></span>
+                            <span id="p2Combo" class="player-combo hidden"></span>
                         </div>
                     </div>
                 </div>
             </div>
             
             <div id="comboContainer" class="combo-container">
+                <div class="combo-track" aria-hidden="true">
+                    <span class="combo-step" data-level="1">×1.5</span>
+                    <span class="combo-step" data-level="2">×2</span>
+                    <span class="combo-step" data-level="3">×2.5</span>
+                    <span class="combo-step" data-level="4">×3</span>
+                </div>
                 <div id="comboPopup" class="combo-popup">
                     <span class="combo-label" data-i18n="combo_label">COMBO</span>
                     <span id="comboMultiplier" class="combo-multiplier">×2</span>
@@ -861,8 +869,8 @@
     <div id="friendsModal" class="friends-modal hidden">
         <div class="friends-modal-inner">
             <div class="friends-modal-header">
-                <h2 class="metro-subtitle" data-i18n="friends_title">friends</h2>
-                <button type="button" id="closeFriendsBtn" class="metro-btn-icon" aria-label="Close" data-i18n="btn_close" data-i18n-attr="aria-label">✕</button>
+                <h2 class="metro-title friends-title" data-i18n="friends_title">friends</h2>
+                <button type="button" id="closeFriendsBtn" class="metro-btn-icon friends-close-btn" aria-label="Close" data-i18n="btn_close" data-i18n-attr="aria-label">✕</button>
             </div>
             <div id="friendsListView">
                 <form id="addFriendForm" class="add-friend-form">

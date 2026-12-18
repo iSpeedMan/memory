@@ -54,25 +54,32 @@ router.put('/users/:id', isAdmin, async (req, res) => {
     const lang = getLang(req);
     if (!username) return res.status(400).json({ error: i18n.t('please_fill_in_the_required_fields', lang) });
     if (!isValidUsername(username)) return res.status(400).json({ error: i18n.t('username_invalid', lang) });
-    let query = 'UPDATE users SET username = ?, email = ?, is_admin = ?';
-    let params = [username, email || null, is_admin ? 1 : 0];
-    try {
-        if (password) {
-            query += ', password = ?';
-            params.push(await bcrypt.hash(password, conf.bcryptRounds));
+    db.get('SELECT is_admin FROM users WHERE id = ?', [id], async (err, row) => {
+        if (err || !row) return res.status(404).json({ error: i18n.t('user_not_found', lang) });
+        // Нельзя снять админ-права с себя: единственный админ потерял бы доступ к панели
+        if (String(req.session.userId) === String(id) && row.is_admin === 1 && !is_admin) {
+            return res.status(400).json({ error: i18n.t('admin_self_toggle_forbidden', lang) });
         }
-    } catch (e) {
-        return res.status(500).json({ error: i18n.t('server_error', lang) });
-    }
-    query += ' WHERE id = ?';
-    params.push(id);
-    db.run(query, params, (err) => {
-        if (!err) {
-            // Лидерборд хранит user_id — синхронизируем отображаемое имя
-            db.run('UPDATE leaderboard SET username = ? WHERE user_id = ?', [username, id], () => {});
-            cache.invalidate('admin:users', 'admin:stats');
+        let query = 'UPDATE users SET username = ?, email = ?, is_admin = ?';
+        let params = [username, email || null, is_admin ? 1 : 0];
+        try {
+            if (password) {
+                query += ', password = ?';
+                params.push(await bcrypt.hash(password, conf.bcryptRounds));
+            }
+        } catch (e) {
+            return res.status(500).json({ error: i18n.t('server_error', lang) });
         }
-        res.json(err ? { error: i18n.t('login_busy_or_database_error', lang) } : { success: true });
+        query += ' WHERE id = ?';
+        params.push(id);
+        db.run(query, params, (err2) => {
+            if (!err2) {
+                // Лидерборд хранит user_id — синхронизируем отображаемое имя
+                db.run('UPDATE leaderboard SET username = ? WHERE user_id = ?', [username, id], () => {});
+                cache.invalidate('admin:users', 'admin:stats');
+            }
+            res.json(err2 ? { error: i18n.t('login_busy_or_database_error', lang) } : { success: true });
+        });
     });
 });
 

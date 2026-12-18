@@ -127,6 +127,70 @@ function checkFriendCount(userId, io) {
     );
 }
 
+/**
+ * Прогресс по счётным достижениям для полос в профиле.
+ * Возвращает { key: { cur, goal } }; достижения-«события» (без прогресса)
+ * в карту не попадают. combo_master: множитель ×3 = цепочка из 5 пар.
+ */
+function getProgress(userId, callback) {
+    db.get('SELECT win_streak, daily_streak FROM users WHERE id = ?', [userId], (uErr, user) => {
+        if (uErr) return callback(uErr);
+        db.get(
+            `SELECT
+                COUNT(*) AS games,
+                SUM(CASE WHEN is_bot_game = 0 AND winner_id = ? THEN 1 ELSE 0 END) AS pvpWins,
+                SUM(CASE WHEN is_bot_game = 0 AND winner_id IS NULL THEN 1 ELSE 0 END) AS pvpDraws,
+                COUNT(DISTINCT category) AS categories,
+                COALESCE(MAX(max_combo), 0) AS bestCombo
+             FROM game_history WHERE player1_id = ? OR player2_id = ?`,
+            [userId, userId, userId],
+            (gErr, g) => {
+                if (gErr) return callback(gErr);
+                db.get(
+                    "SELECT COUNT(*) AS cnt FROM direct_messages WHERE sender_id = ? AND kind = 'gift'",
+                    [userId],
+                    (dErr, dm) => {
+                        if (dErr) return callback(dErr);
+                        db.get(
+                            "SELECT COUNT(*) AS cnt FROM friends WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)",
+                            [userId, userId],
+                            (fErr, fr) => {
+                                if (fErr) return callback(fErr);
+                                const winStreak = Number(user && user.win_streak) || 0;
+                                const daily = Number(user && user.daily_streak) || 0;
+                                const games = Number(g && g.games) || 0;
+                                const pvpWins = Number(g && g.pvpWins) || 0;
+                                const pvpDraws = Number(g && g.pvpDraws) || 0;
+                                const cats = Number(g && g.categories) || 0;
+                                const bestCombo = Number(g && g.bestCombo) || 0;
+                                const gifts = Number(dm && dm.cnt) || 0;
+                                const friends = Number(fr && fr.cnt) || 0;
+                                callback(null, {
+                                    first_win:       { cur: Math.min(pvpWins, 1), goal: 1 },
+                                    winner:          { cur: Math.min(pvpWins, 3), goal: 3 },
+                                    pvp_champion:    { cur: Math.min(pvpWins, 10), goal: 10 },
+                                    win_streak_3:    { cur: Math.min(winStreak, 3), goal: 3 },
+                                    win_streak_5:    { cur: Math.min(winStreak, 5), goal: 5 },
+                                    veteran:         { cur: Math.min(games, 10), goal: 10 },
+                                    experienced:     { cur: Math.min(games, 50), goal: 50 },
+                                    centurion:       { cur: Math.min(games, 100), goal: 100 },
+                                    omnivore:        { cur: Math.min(cats, 5), goal: 5 },
+                                    draw_king:       { cur: Math.min(pvpDraws, 3), goal: 3 },
+                                    daily_streak_25: { cur: Math.min(daily, 25), goal: 25 },
+                                    daily_streak_50: { cur: Math.min(daily, 50), goal: 50 },
+                                    combo_master:    { cur: Math.min(bestCombo, 5), goal: 5 },
+                                    generous_soul:   { cur: Math.min(gifts, 5), goal: 5 },
+                                    friend_5:        { cur: Math.min(friends, 5), goal: 5 },
+                                });
+                            }
+                        );
+                    }
+                );
+            }
+        );
+    });
+}
+
 function getAllWithStatus(userId, callback) {
     db.all('SELECT achievement_key, achieved_at FROM user_achievements WHERE user_id = ?', [userId], (err, rows) => {
         const earned = new Map();
@@ -252,4 +316,4 @@ function checkAndAward(userId, gameData, io) {
     );
 }
 
-module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, checkAndAward, awardAchievement, awardDailyAchievements, checkGiftCount, checkFriendCount };
+module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, getProgress, checkAndAward, awardAchievement, awardDailyAchievements, checkGiftCount, checkFriendCount };

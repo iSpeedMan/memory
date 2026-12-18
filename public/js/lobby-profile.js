@@ -136,12 +136,19 @@ async function loadProfileAchievements() {
     if (!container) return;
     container.innerHTML = `<div class="text-dim">${window.t('wait_msg')}</div>`;
     try {
-        const res = await fetch('/api/achievements');
+        const [res, pres] = await Promise.all([
+            fetch('/api/achievements'),
+            fetch('/api/profile/achievements/progress').catch(() => null)
+        ]);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const achs = await res.json();
         if (!Array.isArray(achs) || !achs.length) {
             container.innerHTML = `<div class="text-dim text-center mt-m">${window.t('ach_empty')}</div>`;
             return;
+        }
+        let progress = {};
+        if (pres && pres.ok) {
+            try { progress = await pres.json(); } catch (_) { progress = {}; }
         }
         const lang = window.currentLang === 'ru' ? 'ru' : 'en';
         container.innerHTML = achs.map(a => {
@@ -152,6 +159,17 @@ async function loadProfileAchievements() {
                 : window.t('ach_locked');
             const coinsBadge = (a.coins > 0)
                 ? `<span class="ann-reward-badge">🪙 ${a.coins} MC</span>` : '';
+            // Полоса прогресса — только для незакрытых счётных достижений
+            let progressHtml = '';
+            if (!a.earned) {
+                const p = progress[a.key];
+                if (p && p.goal > 1) {
+                    const pct = Math.max(0, Math.min(100, Math.round((p.cur / p.goal) * 100)));
+                    progressHtml = `
+                    <div class="ach-progress"><div class="ach-progress-fill" style="width:${pct}%"></div></div>
+                    <div class="ach-progress-num text-dim">${p.cur}/${p.goal}</div>`;
+                }
+            }
             return `
             <div class="achievement-tile${a.earned ? '' : ' locked'}">
                 <div class="achievement-icon">${window.escHtml(a.icon || '🏆')}</div>
@@ -159,6 +177,7 @@ async function loadProfileAchievements() {
                     <div class="achievement-name">${window.escHtml(name)} ${coinsBadge}</div>
                     <div class="achievement-desc text-dim">${window.escHtml(desc)}</div>
                     <div class="achievement-date text-dim">${window.escHtml(dateStr)}</div>
+                    ${progressHtml}
                 </div>
             </div>`;
         }).join('');
