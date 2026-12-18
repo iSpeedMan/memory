@@ -358,13 +358,22 @@ safeOn('achievementUnlocked', (ach) => {
 });
 
 // ==================== RECONNECT ====================
-function showReconnectOverlay() {
+// mode: 'wait' — соперник отключился (ожидание + кнопка «Покинуть игру»),
+//       'back' — соперник вернулся (короткое подтверждение)
+function showReconnectOverlay(mode) {
     const overlay = document.getElementById('reconnectOverlay');
+    const icon = document.getElementById('reconnectIcon');
     const msg = document.getElementById('reconnectMsg');
-    const countdown = document.getElementById('reconnectCountdown');
+    const sub = document.getElementById('reconnectSub');
+    const note = document.getElementById('reconnectNote');
+    const leaveBtn = document.getElementById('reconnectLeaveBtn');
     if (!overlay) return;
-    if (msg) msg.textContent = window.t('opponent_disconnected_wait');
-    if (countdown) countdown.textContent = '⏳';
+    const isBack = mode === 'back';
+    if (icon) icon.textContent = isBack ? '✅' : '⏳';
+    if (msg) msg.textContent = window.t(isBack ? 'opponent_back_title' : 'title_wait');
+    if (sub) sub.textContent = isBack ? '' : window.t('opponent_disconnected_wait');
+    if (note) note.textContent = isBack ? '' : window.t('reconnect_wait_note');
+    if (leaveBtn) leaveBtn.classList.toggle('hidden', isBack);
     overlay.classList.remove('hidden');
 }
 
@@ -373,19 +382,19 @@ function hideReconnectOverlay() {
     if (overlay) overlay.classList.add('hidden');
 }
 
-safeOn('opponentDisconnected', showReconnectOverlay);
+safeOn('opponentDisconnected', () => showReconnectOverlay('wait'));
 safeOn('opponentReconnected', () => {
-    hideReconnectOverlay();
+    showReconnectOverlay('back');
     const overlay = document.getElementById('reconnectOverlay');
-    const msg = document.getElementById('reconnectMsg');
-    const countdown = document.getElementById('reconnectCountdown');
-    if (overlay && msg && countdown) {
-        msg.textContent = window.t('opponent_reconnected');
-        countdown.textContent = '✅';
-        overlay.classList.remove('hidden');
-        setTimeout(() => overlay.classList.add('hidden'), 2000);
-    }
+    if (overlay) setTimeout(() => overlay.classList.add('hidden'), 2000);
 });
+
+// Ожидающий игрок не хочет ждать — покидаем партию (соперник отключён)
+const _reconnectLeaveBtn = document.getElementById('reconnectLeaveBtn');
+if (_reconnectLeaveBtn) _reconnectLeaveBtn.onclick = () => {
+    hideReconnectOverlay();
+    window.socket.emit('abandonGame');
+};
 
 safeOn('gameReconnect', (data) => {
     if (!data || typeof data !== 'object') return;
@@ -438,7 +447,8 @@ if (gameChatToggle) {
         if (gameChatOpen) {
             window.modalPush('gameChat', closeGameChat);
             window.socket.emit('getChatHistory', {});
-            // if (gameChatInput) gameChatInput.focus();
+            // Открытие чата = прочтение: снимаем индикатор непрочитанного
+            if (gameChatToggle) gameChatToggle.classList.remove('chat-has-new');
         } else {
             window.modalPop('gameChat');
         }
@@ -452,8 +462,12 @@ function sendGameChat() {
     if (!gameChatInput) return;
     const text = gameChatInput.value.trim();
     if (!text) return;
-    window.socket.emit('sendChat', { text });
+    const box = document.getElementById('gameChatMessages');
+    const bar = box ? box._replyBar : null;
+    const replyTo = bar ? bar.get() : null;
+    window.socket.emit('sendChat', replyTo ? { text, replyTo } : { text });
     gameChatInput.value = '';
+    if (bar) bar.clear();
 }
 
 if (gameChatSend) gameChatSend.onclick = sendGameChat;
@@ -462,6 +476,12 @@ if (gameChatInput) {
     if (typeof window.setupMentionInput === 'function') window.setupMentionInput(gameChatInput);
 }
 if (typeof window.setupChatDelegation === 'function') window.setupChatDelegation('gameChatMessages');
+{
+    const gameChatBox = document.getElementById('gameChatMessages');
+    if (gameChatBox && typeof window.setupReplyBar === 'function') {
+        gameChatBox._replyBar = window.setupReplyBar(gameChatInput);
+    }
+}
 
 safeOn('chatMessage', (msg) => {
     if (!msg || typeof msg !== 'object') return;
@@ -498,7 +518,8 @@ safeOn('chatMessageEdited', (data) => {
         const textEl = el.querySelector('.chat-msg-text');
         if (textEl && !el.dataset.editing) {
             const editedTag = ` <em class="chat-msg-edited">${window.t ? window.t('chat_edited') : '(edited)'}</em>`;
-            textEl.innerHTML = (window.renderChatText ? window.renderChatText(data.newText || '') : window.escHtml(data.newText || '')) + editedTag;
+            const body = textEl.querySelector('.chat-msg-body') || textEl;
+            body.innerHTML = (window.renderChatText ? window.renderChatText(data.newText || '') : window.escHtml(data.newText || '')) + editedTag;
         }
     });
 });
@@ -848,7 +869,7 @@ safeOn('roomClosed', (reasonCode) => {
         const textEl = document.getElementById('playerLeftText');
         const titleEl = document.getElementById('playerLeftTitle');
         const btnEl = document.getElementById('playerLeftBtn');
-        const icons = { opponent_left: '🚪', room_closed: '🚫', kicked: '👢' };
+        const icons = { opponent_left: '🚪', room_closed: '🚫', kicked: '👢', game_abandoned: '👋' };
         if (iconEl) iconEl.textContent = icons[code] || '⚠️';
         if (titleEl) titleEl.textContent = window.t('alert_title');
         if (textEl) textEl.textContent = window.t(code);

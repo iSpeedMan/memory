@@ -6,7 +6,7 @@ const { clearWsRateLimitTimer } = require('../middleware/wsRateLimit');
 const {
     handleCreateRoom, handleCreateBotRoom, handleJoinRoom, handleSpectateRoom,
     handleCardClick, handleDisconnect, handleRejoinRoom, handleLeaveRejoinableRoom,
-    clearCooldownCleanup, handleUseHint, handleRematch
+    handleAbandonGame, clearCooldownCleanup, handleUseHint, handleRematch
 } = require('./gameHandlers');
 const { cleanRoomData } = require('../utils/helpers');
 const {
@@ -139,6 +139,7 @@ function initWebSocket(io) {
         handleSpectateRoom(io, socket);
         handleRejoinRoom(io, socket);
         handleLeaveRejoinableRoom(io, socket);
+        handleAbandonGame(io, socket);
         handleCardClick(io, socket, throttleCardClick, processCardFlip);
         handleUseHint(io, socket);
         handleRematch(io, socket);

@@ -66,8 +66,13 @@ async function startServer() {
         try {
             if (backupScheduler) await backupScheduler.stop();
             try { require('./websocket').cleanupIntervals(); } catch (_) {}
+            // Принудительно закрываем WS-соединения: иначе io.close() ждёт,
+            // пока клиенты сами отключатся, и срабатывает 10-секундный таймаут
+            try { if (typeof io.disconnectSockets === 'function') io.disconnectSockets(true); } catch (_) {}
             await new Promise(resolve => io.close(resolve));
             await new Promise(resolve => server.close(resolve));
+            // добиваем оставшиеся keep-alive HTTP-соединения (Node >= 18.2)
+            try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch (_) {}
             if (db && typeof db.end === 'function') await db.end();
             if (_ioSubClient) { try { await _ioSubClient.quit(); } catch (_) {} }
             await redis.quit();

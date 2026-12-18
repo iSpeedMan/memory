@@ -55,6 +55,33 @@ function handleLeaveRejoinableRoom(io, socket) {
     });
 }
 
+// Ожидающий игрок покидает партию, пока соперник отключён.
+// Разрешено только в PvP-игре со статусом playing и при реально
+// отключённом сопернике — произвольно выйти из живой партии нельзя.
+function handleAbandonGame(io, socket) {
+    socket.on('abandonGame', async () => {
+        const session = socket.request.session;
+        const userId = session?.userId;
+        if (!userId) return;
+        if (!(await wsRateLimit(userId, 'abandonGame', 3, 30000))) return;
+        for (const [id, room] of Object.entries(getAllRooms())) {
+            if (!room.players.some(p => p.id === userId && !p.isBot)) continue;
+            if (room.status === 'playing' && !room.isBotMatch &&
+                room.players.some(p => p.disconnected)) {
+                // Rejoin-запись отключённого соперника больше не нужна:
+                // комнаты нет, «Вернуться в игру» вернёт его в лобби
+                const opponent = room.players.find(p => p.id !== userId && !p.isBot);
+                if (opponent) {
+                    const info = getRejoinInfo(opponent.id);
+                    if (info && info.roomId === id) clearRejoinTimer(opponent.id);
+                }
+                closeRoom(io, id, 'game_abandoned');
+            }
+            break;
+        }
+    });
+}
+
 function handleDisconnect(io, socket, connectedSockets) {
     socket.on('disconnect', () => {
         connectedSockets.delete(socket.id);
@@ -100,4 +127,4 @@ function handleDisconnect(io, socket, connectedSockets) {
     });
 }
 
-module.exports = { handleRejoinRoom, handleLeaveRejoinableRoom, handleDisconnect };
+module.exports = { handleRejoinRoom, handleLeaveRejoinableRoom, handleAbandonGame, handleDisconnect };

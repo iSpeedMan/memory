@@ -125,6 +125,7 @@ const _cleanupTimer = setInterval(() => {
         }
     }
 }, CLEANUP_INTERVAL_MS);
+if (_cleanupTimer.unref) _cleanupTimer.unref();
 
 function clearCleanupTimer() {
     clearInterval(_cleanupTimer);

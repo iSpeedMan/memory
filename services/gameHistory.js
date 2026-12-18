@@ -128,4 +128,28 @@ function getUserExtendedStats(userId, callback) {
     );
 }
 
-module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats };
+// Личные встречи двух игроков (только PvP): wins/losses с точки зрения userId
+function getHeadToHead(userId, otherId, callback) {
+    db.get(
+        `SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END) AS wins,
+            SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END) AS losses,
+            SUM(CASE WHEN winner_id IS NULL THEN 1 ELSE 0 END) AS draws
+         FROM game_history
+         WHERE is_bot_game = 0
+           AND ((player1_id = ? AND player2_id = ?) OR (player1_id = ? AND player2_id = ?))`,
+        [userId, otherId, userId, otherId, otherId, userId],
+        (err, row) => {
+            if (err) return callback(err);
+            callback(null, {
+                total:  row?.total  || 0,
+                wins:   row?.wins   || 0,
+                losses: row?.losses || 0,
+                draws:  row?.draws  || 0,
+            });
+        }
+    );
+}
+
+module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats, getHeadToHead };

@@ -1,11 +1,32 @@
-const { saveMessage, getHistory, markRead, deleteMessage } = require('../../services/dmService');
+const { saveMessage, getHistory, markRead, editMessage, deleteMessage } = require('../../services/dmService');
 const { areFriends: checkFriends } = require('../../services/friendsService');
+const { getHeadToHead } = require('../../services/gameHistory');
 const { wsRateLimit } = require('../../middleware/wsRateLimit');
 const { hit } = require('../../utils/rateStore');
 const { emitToUser } = require('../state/connections');
 const { getPlayerGameCosmetics } = require('../../services/shopService');
+const db = require('../../db');
 
 const DM_RATE_MS = 1000;
+
+// Цитата в DM: проверяем, что сообщение существует и принадлежит этой переписке.
+// Храним денормализованный сниппет — исходное сообщение можно удалить.
+function validateDmReply(replyTo, userId, friendId, cb) {
+    if (replyTo === undefined || replyTo === null || replyTo === '') return cb(null);
+    const id = parseInt(replyTo, 10);
+    if (!id || isNaN(id)) return cb(null);
+    db.get(
+        `SELECT dm.content, u.username
+         FROM direct_messages dm
+         JOIN users u ON u.id = dm.sender_id
+         WHERE dm.id = ? AND ((dm.sender_id = ? AND dm.receiver_id = ?) OR (dm.sender_id = ? AND dm.receiver_id = ?))`,
+        [id, userId, friendId, friendId, userId],
+        (err, row) => {
+            if (err || !row) return cb(null);
+            cb({ replyTo: id, replyName: row.username || '', replyText: (row.content || '').substring(0, 120) });
+        }
+    );
+}
 
 function getCosmetics(userId) {
     return new Promise(resolve => {
@@ -25,32 +46,39 @@ function setupDmHandlers(socket, session) {
         }
         checkFriends(session.userId, receiverId, (ok) => {
             if (!ok) return;
-            saveMessage(session.userId, receiverId, content, async (result) => {
-                if (result.error) return;
-                const cosmetics = await getCosmetics(session.userId);
-                const msg = {
-                    id: result.messageId, senderId: session.userId,
-                    senderName: session.username, senderAvatar: session.avatar || '😶',
-                    frameClass: cosmetics.frameClass || null,
-                    titleLabel: cosmetics.titleLabel || null,
-                    titleColor: cosmetics.titleColor || null,
-                    nameColor: cosmetics.nameColor || null,
-                    content: result.content, sentAt: new Date().toISOString()
-                };
-                socket.emit('dmSent', msg);
-                emitToUser(receiverId, 'dmMessage', msg);
+            validateDmReply(data.replyTo, session.userId, receiverId, (answer) => {
+                const reply = answer ? { id: answer.replyTo, name: answer.replyName, text: answer.replyText } : null;
+                saveMessage(session.userId, receiverId, content, async (result) => {
+                    if (result.error) return;
+                    const cosmetics = await getCosmetics(session.userId);
+                    const msg = {
+                        id: result.messageId, senderId: session.userId,
+                        senderName: session.username, senderAvatar: session.avatar || '😶',
+                        frameClass: cosmetics.frameClass || null,
+                        titleLabel: cosmetics.titleLabel || null,
+                        titleColor: cosmetics.titleColor || null,
+                        nameColor: cosmetics.nameColor || null,
+                        content: result.content, sentAt: new Date().toISOString(),
+                        reply
+                    };
+                    socket.emit('dmSent', msg);
+                    emitToUser(receiverId, 'dmMessage', msg);
+                }, answer);
             });
         });
     });
 
     socket.on('getDmHistory', async (data) => {
-        if (!(await wsRateLimit(session.userId, 'getDmHistory', 3, 10000))) return;
+        if (!(await wsRateLimit(session.userId, 'getDmHistory', 12, 10000))) return;
         if (!data || typeof data !== 'object') return;
         const friendId = parseInt(data.friendId, 10);
         if (!friendId || isNaN(friendId)) return;
+        // before — курсор пагинации «загрузить ещё» (сообщения старее этого id)
+        const before = parseInt(data.before, 10);
+        const beforeId = (Number.isInteger(before) && before > 0) ? before : 0;
         checkFriends(session.userId, friendId, (ok) => {
             if (!ok) return;
-            getHistory(session.userId, friendId, 50, async (err, messages) => {
+            getHistory(session.userId, friendId, 50, async (err, messages, hasMore) => {
                 if (err) return;
                 const senderIds = [...new Set((messages || []).map(message => Number(message.senderId)).filter(Number.isFinite))];
                 const cosmeticsByUser = new Map(await Promise.all(senderIds.map(async senderId => [senderId, await getCosmetics(senderId)])));
@@ -58,9 +86,9 @@ function setupDmHandlers(socket, session) {
                     ...message,
                     ...(cosmeticsByUser.get(Number(message.senderId)) || {}),
                 }));
-                socket.emit('dmHistory', { friendId, messages: decorated });
-                markRead(session.userId, friendId, () => {});
-            });
+                socket.emit('dmHistory', { friendId, messages: decorated, older: beforeId > 0, hasMore: !!hasMore });
+                if (!beforeId) markRead(session.userId, friendId, () => {});
+            }, beforeId || undefined);
         });
     });
 
@@ -72,6 +100,18 @@ function setupDmHandlers(socket, session) {
         markRead(session.userId, friendId, () => {});
     });
 
+    socket.on('editDm', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'editDm', 10, 10000))) return;
+        if (!data || !data.msgId || typeof data.newContent !== 'string') return;
+        const msgId = parseInt(data.msgId, 10);
+        if (isNaN(msgId)) return;
+        editMessage(msgId, session.userId, data.newContent, (err, result) => {
+            if (err || !result || !result.success) return;
+            socket.emit('dmMessageEdited', { msgId, newContent: result.content });
+            if (result.receiverId) emitToUser(result.receiverId, 'dmMessageEdited', { msgId, newContent: result.content });
+        });
+    });
+
     socket.on('deleteDm', async (data) => {
         if (!(await wsRateLimit(session.userId, 'deleteDm', 5, 10000))) return;
         if (!data || !data.msgId) return;
@@ -81,6 +121,21 @@ function setupDmHandlers(socket, session) {
             if (!deleted) return;
             socket.emit('dmMessageDeleted', { msgId });
             if (receiverId) emitToUser(receiverId, 'dmMessageDeleted', { msgId });
+        });
+    });
+
+    // Личные встречи с другом (PvP): счёт побед/поражений/ничьих
+    socket.on('getHeadToHead', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'getHeadToHead', 5, 10000))) return;
+        if (!data || typeof data !== 'object') return;
+        const friendId = parseInt(data.friendId, 10);
+        if (!friendId || isNaN(friendId) || friendId === session.userId) return;
+        checkFriends(session.userId, friendId, (ok) => {
+            if (!ok) return;
+            getHeadToHead(session.userId, friendId, (err, stats) => {
+                if (err || !stats) return;
+                socket.emit('headToHead', { friendId, ...stats });
+            });
         });
     });
 }

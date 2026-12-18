@@ -73,12 +73,18 @@ window.buildChatMsg = function(msg) {
     if (isSelf) el.classList.add('chat-msg-self');
     const canDelete = isSelf || window.isAdmin;
     const canEdit = isSelf;
+    // ↩ у всех, ✏️ только у своих, 🗑️ у своих и админа
+    const replyBtn = msg.id
+        ? `<button class="chat-reply-btn" title="${window.escHtml(window.t('chat_reply') || 'Reply')}">↩</button>` : '';
     const editBtn = (canEdit && msg.id)
         ? `<button class="chat-edit-btn" title="${window.t('chat_edit') || 'Edit'}">✏️</button>` : '';
     const delBtn = (canDelete && msg.id)
         ? `<button class="chat-delete-btn" title="${window.t('chat_delete') || 'Delete'}">🗑️</button>` : '';
-    const actionsHtml = (editBtn || delBtn)
-        ? `<div class="chat-msg-actions">${editBtn}${delBtn}</div>` : '';
+    const actionsHtml = `<div class="chat-msg-actions">${replyBtn}${editBtn}${delBtn}</div>`;
+    // Цитата (денормализована на сервере — исходное сообщение могло быть удалено)
+    const replyHtml = (msg.reply && msg.reply.id)
+        ? `<button type="button" class="chat-reply-quote" data-reply-id="${window.escHtml(msg.reply.id)}"><span class="chat-reply-quote-name">${window.escHtml(msg.reply.name || '')}</span><span class="chat-reply-quote-text">${window.escHtml(msg.reply.text || '')}</span></button>`
+        : '';
     const editedTag = msg.edited
         ? ` <em class="chat-msg-edited">${window.t('chat_edited') || '(edited)'}</em>` : '';
     const frameClass = ['frame-silver','frame-gold','frame-neon','frame-champion','frame-ember'].includes(msg.frameClass) ? msg.frameClass : '';
@@ -87,7 +93,7 @@ window.buildChatMsg = function(msg) {
     const titleHtml = typeof msg.titleLabel === 'string' && msg.titleLabel
         ? `<span class="chat-msg-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(msg.titleLabel)}</span>`
         : '';
-    el.innerHTML = `<button class="chat-profile-btn" data-username="${window.escHtml(msg.username || '')}" title="${window.t('view_profile') || 'Profile'}"><span class="chat-msg-avatar ${frameClass}">${window.escHtml(msg.avatar || '😶')}</span><span class="chat-msg-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(msg.username || '')}${titleHtml}</span></button><span class="chat-msg-text">${window.renderChatText(msg.text || '')}${editedTag}</span>${actionsHtml}`;
+    el.innerHTML = `<button class="chat-profile-btn" data-username="${window.escHtml(msg.username || '')}" title="${window.t('view_profile') || 'Profile'}"><span class="chat-msg-avatar ${frameClass}">${window.escHtml(msg.avatar || '😶')}</span><span class="chat-msg-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(msg.username || '')}${titleHtml}</span></button><span class="chat-msg-text">${replyHtml}<span class="chat-msg-body">${window.renderChatText(msg.text || '')}${editedTag}</span></span>${actionsHtml}`;
     return el;
 };
 
@@ -97,12 +103,20 @@ function setupChatEditInPlace(msgEl, socket) {
     if (!textEl || msgEl.dataset.editing) return;
     msgEl.dataset.editing = '1';
     const origHtml = textEl.innerHTML;
-    const origText = textEl.textContent.trim().replace(/[\u00a0]?\(edited\)$/, '').replace(/[\u00a0]?\(ред\.\)$/, '').trim();
-    textEl.innerHTML = `<input class="chat-edit-input" value="${window.escHtml(origText)}" maxlength="100"><span class="chat-edit-actions"><button class="chat-edit-save" title="${window.escHtml(window.t('btn_save'))}">✓</button><button class="chat-edit-cancel" title="${window.escHtml(window.t('btn_cancel'))}">✕</button></span>`;
+    // Текст лежит в .chat-msg-body (рядом может быть цитата — её в инпут не включаем)
+    const bodyEl = textEl.querySelector('.chat-msg-body') || textEl;
+    const origText = bodyEl.textContent.trim().replace(/[\u00a0]?\(edited\)$/, '').replace(/[\u00a0]?\(ред\.\)$/, '').trim();
+    // Обёртка .chat-edit-row держит инпут и кнопки в одной компактной строке:
+    // без неё width:100% у инпута переносил кнопки ✓/✕ на отдельную строку
+    textEl.innerHTML = `<span class="chat-edit-row"><input class="chat-edit-input" value="${window.escHtml(origText)}" maxlength="100"><span class="chat-edit-actions"><button class="chat-edit-save" title="${window.escHtml(window.t('btn_save'))}">✓</button><button class="chat-edit-cancel" title="${window.escHtml(window.t('btn_cancel'))}">✕</button></span></span>`;
     const input = textEl.querySelector('.chat-edit-input');
     if (input) { input.focus(); input.select(); }
 
-    function save() {
+    // stopPropagation: save/cancel синхронно перерисовывают текст сообщения,
+    // кнопка удаляется из DOM, и «отсоединённый» клик не должен доходить
+    // до document-обработчиков (закрытие панелей и т.п.)
+    function save(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
         const newText = input ? input.value.trim() : '';
         if (newText && msgEl.dataset.msgId) {
             socket.emit('editChatMessage', { msgId: msgEl.dataset.msgId, newText });
@@ -110,7 +124,8 @@ function setupChatEditInPlace(msgEl, socket) {
         delete msgEl.dataset.editing;
         textEl.innerHTML = origHtml;
     }
-    function cancel() {
+    function cancel(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
         delete msgEl.dataset.editing;
         textEl.innerHTML = origHtml;
     }
@@ -131,6 +146,29 @@ window.setupChatDelegation = function(containerId) {
         if (profileBtn) {
             const username = profileBtn.dataset.username;
             if (username && typeof openPublicProfile === 'function') openPublicProfile(username);
+            return;
+        }
+        const replyBtn = e.target.closest('.chat-reply-btn');
+        if (replyBtn) {
+            const msgEl = replyBtn.closest('.chat-message');
+            const bar = container._replyBar;
+            if (msgEl && msgEl.dataset.msgId && bar) {
+                const body = msgEl.querySelector('.chat-msg-body') || msgEl.querySelector('.chat-msg-text');
+                bar.set({ id: msgEl.dataset.msgId, name: msgEl.dataset.username || '', text: body ? body.textContent : '' });
+            }
+            return;
+        }
+        const quoteBtn = e.target.closest('.chat-reply-quote');
+        if (quoteBtn) {
+            const rid = quoteBtn.dataset.replyId;
+            const target = rid ? container.querySelector(`.chat-message[data-msg-id="${CSS.escape(rid)}"]`) : null;
+            if (target) {
+                target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                target.classList.remove('chat-flash');
+                void target.offsetWidth; // перезапуск анимации
+                target.classList.add('chat-flash');
+                setTimeout(() => target.classList.remove('chat-flash'), 1500);
+            }
             return;
         }
         const delBtn = e.target.closest('.chat-delete-btn');
@@ -159,10 +197,88 @@ function addLobbyChatMessage(msg) {
     while (container.children.length > 30) container.removeChild(container.firstChild);
 }
 
-window.socket.on('chatMessage', (msg) => {
+// ==================== LOBBY CHAT UNREAD ====================
+// Непрочитанные глобального чата: сообщения, пришедшие, пока чат не виден
+// (лобби скрыто — игра/комната, вкладка в фоне, на мобильных модалка закрыта).
+// Храним id непрочитанных в localStorage — состояние переживает перезагрузку.
+const LOBBY_UNREAD_KEY = 'mm_lobby_unread_ids';
+let lobbyUnreadIds = [];
+try {
+    const saved = JSON.parse(localStorage.getItem(LOBBY_UNREAD_KEY) || '[]');
+    if (Array.isArray(saved)) lobbyUnreadIds = saved.map(String).slice(-20);
+} catch (_) { lobbyUnreadIds = []; }
+
+function isLobbyChatVisible() {
     const lobbyScreen = document.getElementById('lobbyScreen');
-    if (lobbyScreen && !lobbyScreen.classList.contains('hidden')) {
-        addLobbyChatMessage(msg);
+    if (!lobbyScreen || lobbyScreen.classList.contains('hidden')) return false;
+    if (document.hidden) return false;
+    const wrapper = document.getElementById('lobbyChatWrapper');
+    if (wrapper) {
+        const cs = getComputedStyle(wrapper);
+        if (cs.display === 'none') return false; // мобильный: модалка чата закрыта
+        if (cs.position === 'fixed' && !wrapper.classList.contains('show-modal')) return false;
+    }
+    return true;
+}
+
+function persistLobbyUnread() {
+    try {
+        if (lobbyUnreadIds.length) localStorage.setItem(LOBBY_UNREAD_KEY, JSON.stringify(lobbyUnreadIds.slice(-20)));
+        else localStorage.removeItem(LOBBY_UNREAD_KEY);
+    } catch (_) {}
+}
+
+function updateLobbyChatUnread() {
+    const container = document.getElementById('lobbyChatMessages');
+    if (container) container.classList.toggle('lobby-chat-unread', lobbyUnreadIds.length > 0);
+}
+
+// Разделитель «Новые сообщения» перед первым непрочитанным
+function ensureLobbyDivider() {
+    const container = document.getElementById('lobbyChatMessages');
+    if (!container) return;
+    let divider = document.getElementById('lobbyUnreadDivider');
+    if (!lobbyUnreadIds.length) { if (divider) divider.remove(); return; }
+    if (!divider) {
+        divider = document.createElement('div');
+        divider.id = 'lobbyUnreadDivider';
+        divider.className = 'chat-unread-divider';
+        divider.innerHTML = `<span class="chat-unread-divider-label">${window.escHtml(window.t ? window.t('chat_unread_divider') : 'New')}</span>`;
+    }
+    const idSet = new Set(lobbyUnreadIds);
+    let anchor = null;
+    for (const child of container.children) {
+        if (child.id === 'lobbyUnreadDivider') continue;
+        if (child.dataset && child.dataset.msgId && idSet.has(child.dataset.msgId)) { anchor = child; break; }
+    }
+    if (anchor) container.insertBefore(divider, anchor);
+    else if (container.firstChild) container.insertBefore(divider, container.firstChild);
+    else container.appendChild(divider);
+}
+
+function markLobbyChatRead() {
+    if (!lobbyUnreadIds.length) return;
+    lobbyUnreadIds = [];
+    persistLobbyUnread();
+    updateLobbyChatUnread();
+    const divider = document.getElementById('lobbyUnreadDivider');
+    if (divider) divider.remove();
+}
+window.markLobbyChatRead = markLobbyChatRead;
+
+// Восстанавливаем подсветку после перезагрузки страницы
+updateLobbyChatUnread();
+
+window.socket.on('chatMessage', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    addLobbyChatMessage(msg); // копим последние 30 даже когда чат не виден
+    if (isLobbyChatVisible()) {
+        markLobbyChatRead(); // лента на автопрокрутке показывает последнее — прочитано
+    } else {
+        if (msg.id) lobbyUnreadIds.push(String(msg.id));
+        persistLobbyUnread();
+        updateLobbyChatUnread();
+        ensureLobbyDivider();
     }
 });
 
@@ -173,6 +289,7 @@ window.socket.on('chatHistory', (data) => {
         if (container) {
             container.innerHTML = '';
             (data.messages || []).forEach(msg => addLobbyChatMessage(msg));
+            ensureLobbyDivider(); // разделитель непрочитанных после перезагрузки
         }
     }
 });
@@ -188,7 +305,8 @@ window.socket.on('chatMessageEdited', (data) => {
         const textEl = el.querySelector('.chat-msg-text');
         if (textEl && !el.dataset.editing) {
             const editedTag = ` <em class="chat-msg-edited">${window.t('chat_edited') || '(edited)'}</em>`;
-            textEl.innerHTML = window.renderChatText(data.newText || '') + editedTag;
+            const body = textEl.querySelector('.chat-msg-body') || textEl;
+            body.innerHTML = window.renderChatText(data.newText || '') + editedTag;
         }
     });
 });
@@ -202,8 +320,13 @@ function sendLobbyChat() {
     if (!input) return;
     const text = input.value.trim();
     if (!text) return;
-    window.socket.emit('sendChat', { text });
+    const box = document.getElementById('lobbyChatMessages');
+    const bar = box ? box._replyBar : null;
+    const replyTo = bar ? bar.get() : null;
+    window.socket.emit('sendChat', replyTo ? { text, replyTo } : { text });
     input.value = '';
+    if (bar) bar.clear();
+    markLobbyChatRead(); // ответил — значит прочитал
 }
 
 const lobbyChatSend = document.getElementById('lobbyChatSend');
@@ -211,10 +334,21 @@ const lobbyChatInput = document.getElementById('lobbyChatInput');
 if (lobbyChatSend) lobbyChatSend.onclick = sendLobbyChat;
 if (lobbyChatInput) {
     lobbyChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendLobbyChat(); });
+    lobbyChatInput.addEventListener('focus', markLobbyChatRead);
     window.setupMentionInput(lobbyChatInput);
 }
 
 window.setupChatDelegation('lobbyChatMessages');
+
+// Прочтение по действию пользователя: прокрутил до низа или кликнул по ленте
+const lobbyChatBox = document.getElementById('lobbyChatMessages');
+if (lobbyChatBox) {
+    lobbyChatBox._replyBar = window.setupReplyBar(lobbyChatInput);
+    lobbyChatBox.addEventListener('scroll', () => {
+        if (lobbyChatBox.scrollTop + lobbyChatBox.clientHeight >= lobbyChatBox.scrollHeight - 24) markLobbyChatRead();
+    });
+    lobbyChatBox.addEventListener('click', markLobbyChatRead);
+}
 
 // ==================== MOBILE CHAT MODAL ====================
 const chatToggleBtn = document.getElementById('chatToggleBtn');
@@ -232,6 +366,7 @@ if (chatToggleBtn && lobbyChatWrapper) {
         window.modalPush('lobbyChat', closeLobbyChat);
         const container = document.getElementById('lobbyChatMessages');
         if (container) container.scrollTop = container.scrollHeight;
+        markLobbyChatRead(); // открыл чат — прочитал
     });
 }
 if (closeChatBtn) closeChatBtn.addEventListener('click', closeLobbyChat);
@@ -383,35 +518,54 @@ function _questsHtml(quests) {
     if (!quests || !quests.length) return '';
     const lang = window.currentLang === 'ru' ? 'ru' : 'en';
     const esc = window.escHtml;
+    const itemsHtml = quests.map(q => {
+        const name = esc(q['name_' + lang] || q.name_en || q.key);
+        const desc = esc(q['desc_' + lang] || q.desc_en || '');
+        const pct = q.goal > 0 ? Math.min(100, Math.round((q.progress / q.goal) * 100)) : 0;
+        let right;
+        if (q.claimed) {
+            right = `<span class="quest-done">✅</span>`;
+        } else if (q.done) {
+            right = `<button type="button" class="metro-btn accent-green quest-claim-btn" data-key="${esc(q.key)}">+${q.reward} MC</button>`;
+        } else {
+            right = `<span class="quest-progress text-dim">${q.progress}/${q.goal}</span>`;
+        }
+        return `<div class="quest-item${q.claimed ? ' quest-claimed' : ''}">
+            <span class="quest-icon">${q.icon || '🎯'}</span>
+            <div class="quest-main">
+                <div class="quest-name">${name}</div>
+                <div class="quest-desc">${desc}</div>
+                <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
+            </div>
+            <div class="quest-right">${right}</div>
+        </div>`;
+    }).join('');
+
+    // Все квесты выполнены — сворачиваем карточку в компактный вид
+    const allDone = quests.every(q => q.claimed);
+    if (allDone) {
+        const expanded = (() => {
+            try { return localStorage.getItem('mm_quests_expanded') === '1'; } catch (_) { return false; }
+        })();
+        return `<div class="quests-card quests-card-done${expanded ? ' quests-expanded' : ''}">
+            <button type="button" class="quests-done-toggle" aria-expanded="${expanded}">
+                <span class="daily-reward-icon">🎯</span>
+                <span class="daily-reward-title">${window.t('quest_title')}</span>
+                <span class="quests-done-label">✅ ${window.t('quest_all_done')}</span>
+                <span class="quests-chevron">${expanded ? '▾' : '▸'}</span>
+            </button>
+            <div class="quests-collapse">
+                <div class="quest-list">${itemsHtml}</div>
+            </div>
+        </div>`;
+    }
+
     return `<div class="quests-card">
         <div class="daily-reward-header">
             <span class="daily-reward-icon">🎯</span>
             <span class="daily-reward-title">${window.t('quest_title')}</span>
         </div>
-        <div class="quest-list">
-            ${quests.map(q => {
-                const name = esc(q['name_' + lang] || q.name_en || q.key);
-                const desc = esc(q['desc_' + lang] || q.desc_en || '');
-                const pct = q.goal > 0 ? Math.min(100, Math.round((q.progress / q.goal) * 100)) : 0;
-                let right;
-                if (q.claimed) {
-                    right = `<span class="quest-done">✅</span>`;
-                } else if (q.done) {
-                    right = `<button type="button" class="metro-btn accent-green quest-claim-btn" data-key="${esc(q.key)}">+${q.reward} MC</button>`;
-                } else {
-                    right = `<span class="quest-progress text-dim">${q.progress}/${q.goal}</span>`;
-                }
-                return `<div class="quest-item${q.claimed ? ' quest-claimed' : ''}">
-                    <span class="quest-icon">${q.icon || '🎯'}</span>
-                    <div class="quest-main">
-                        <div class="quest-name">${name}</div>
-                        <div class="quest-desc">${desc}</div>
-                        <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
-                    </div>
-                    <div class="quest-right">${right}</div>
-                </div>`;
-            }).join('')}
-        </div>
+        <div class="quest-list">${itemsHtml}</div>
     </div>`;
 }
 
@@ -447,13 +601,15 @@ function _dailyCardHtml(s) {
 function _updateBadge() {
     if (!_infoBadge) return;
     const dailyAvailable = _dailyStatus && _dailyStatus.available;
-    const questClaimable = Array.isArray(_questsStatus) && _questsStatus.some(q => q.done && !q.claimed);
+    // Квесты «в процессе»: есть незабранный квест с прогрессом или готовый к получению
+    const questsActive = Array.isArray(_questsStatus) &&
+        _questsStatus.some(q => !q.claimed && (q.done || (q.progress || 0) > 0));
     const announceUnread = _hasUnreadAnnouncements();
 
     if (dailyAvailable) {
         _infoBadge.textContent = '+' + _dailyStatus.todayReward;
         _infoBadge.classList.remove('hidden');
-    } else if (questClaimable) {
+    } else if (questsActive) {
         _infoBadge.textContent = '🎯';
         _infoBadge.classList.remove('hidden');
     } else if (announceUnread) {
@@ -497,6 +653,20 @@ function _renderServerInfoContent() {
     }
 
     _serverInfoContent.innerHTML = html;
+
+    // Свернуть/развернуть карточку выполненных квестов
+    const questsToggle = _serverInfoContent.querySelector('.quests-done-toggle');
+    if (questsToggle) {
+        questsToggle.addEventListener('click', () => {
+            const card = questsToggle.closest('.quests-card');
+            const willExpand = !card.classList.contains('quests-expanded');
+            card.classList.toggle('quests-expanded', willExpand);
+            questsToggle.setAttribute('aria-expanded', String(willExpand));
+            const chevron = questsToggle.querySelector('.quests-chevron');
+            if (chevron) chevron.textContent = willExpand ? '▾' : '▸';
+            try { localStorage.setItem('mm_quests_expanded', willExpand ? '1' : '0'); } catch (_) {}
+        });
+    }
 
     // Забрать награду за выполненный квест
     _serverInfoContent.querySelectorAll('.quest-claim-btn').forEach(btn => {

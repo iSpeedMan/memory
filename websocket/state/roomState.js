@@ -40,6 +40,8 @@ const cooldownCleanupInterval = setInterval(() => {
         }
     }
 }, 60 * 1000);
+// Не держим event loop (иначе «висит» Jest и тестовый воркер не завершается)
+if (typeof cooldownCleanupInterval.unref === 'function') cooldownCleanupInterval.unref();
 
 function clearCooldownCleanup() {
     clearInterval(cooldownCleanupInterval);
@@ -121,11 +123,11 @@ function getRejoinInfo(userId) {
     return rejoinableRooms.get(userId);
 }
 
-function closeRoom(io, roomId) {
+function closeRoom(io, roomId, reason = 'opponent_left') {
     const room = require('../../services/roomManager').getRoom(roomId);
     const deleted = deleteRoom(roomId);
     if (deleted) {
-        io.to(roomId).emit('roomClosed', 'opponent_left');
+        io.to(roomId).emit('roomClosed', reason);
         cleanChatHistory(roomId);
         markRoomsDirty();
         broadcastRoomsList(io);

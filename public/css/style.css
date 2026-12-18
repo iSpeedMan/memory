@@ -679,14 +679,11 @@ body.bg-custom-color .metro-board {
     margin-top: 8px;
 }
 
-#reconnectOverlay.reconnect-overlay-style {
-    background: rgba(0, 0, 0, 0.88);
-    z-index: var(--z-overlay);
-}
-
-#reconnectCountdown.reconnect-countdown-style {
-    font-size: 3.5em;
-    line-height: 1;
+.reconnect-note {
+    position: relative;
+    z-index: 2;
+    font-size: 0.78rem;
+    margin: -14px 0 20px;
 }
 
 .prof-history-scroll {
@@ -725,10 +722,6 @@ body.theme-light .card-back {
 
 body.theme-light .metro-modal {
     background: rgba(229, 229, 229, 0.95);
-}
-
-body.theme-light #reconnectOverlay.reconnect-overlay-style {
-    background: rgba(229, 229, 229, 0.92);
 }
 
 .metro-spectate-badge {
@@ -1529,6 +1522,11 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     scrollbar-width: none;
 }
 
+/* Непрочитанные сообщения — рамка чата подсвечена, как точка chat-has-new */
+.lobby-chat-messages.lobby-chat-unread {
+    box-shadow: inset 0 0 0 1px var(--accent-orange, #ff9800), 0 0 10px rgba(255, 152, 0, 0.22);
+}
+
 @media (max-width: 850px) {
     .game-chat-panel{
         position: unset;
@@ -2150,13 +2148,17 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 .metro-tabs-scroll .metro-btn { flex-shrink: 0; }
 
 /* ==================== GAME OVER REDESIGN ==================== */
-#gameOverModal {
+/* Единый оверлей для итогов партии и экрана ожидания реконнекта:
+   одинаковый фон, z-index (--z-modal) и центрирование */
+#gameOverModal,
+#reconnectOverlay {
     background: rgba(0,0,0,0.88);
     display: flex;
     align-items: center;
     justify-content: center;
 }
-#gameOverModal.hidden { display: none; }
+#gameOverModal.hidden,
+#reconnectOverlay.hidden { display: none; }
 
 .game-over-content {
     position: relative;
@@ -2678,20 +2680,30 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     font-size: .7rem; text-transform: uppercase; letter-spacing: .06em;
     color: var(--text-dim, #888); margin: 6px 0 4px;
 }
-.friends-list { display: flex; flex-direction: column; gap: 0; }
+.friends-list { display: flex; flex-direction: column; gap: 6px; }
 .friends-empty { padding: 16px 0; text-align: center; font-size: .88rem; }
 .friend-item {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 0; border-radius: 0;
-    background: transparent;
-    border-bottom: 1px solid var(--metro-surface-hover, #333);
-    transition: background .12s;
+    display: flex; flex-direction: column; gap: 7px;
+    padding: 10px 10px 9px;
+    background: var(--metro-surface, #252525);
+    border: 1px solid var(--metro-surface-hover, #333);
+    border-left: 3px solid transparent;
+    border-radius: 2px;
+    transition: background .12s, border-color .12s;
 }
-.friend-item:hover { background: var(--metro-surface-hover, #333); }
-.friend-item:last-child { border-bottom: none; }
+.friend-item:hover {
+    background: var(--metro-surface-hover, #333);
+    border-left-color: var(--accent-purple, #7c5cbf);
+}
+.friend-item:last-child { margin-bottom: 0; }
 .friend-request {
-    border-bottom: 1px solid rgba(124,92,191,.3);
+    border-color: rgba(124,92,191,.3);
+    border-left-color: var(--accent-purple, #7c5cbf);
     background: rgba(124,92,191,.06);
+}
+.friend-item-top {
+    display: flex; align-items: center; gap: 8px;
+    min-width: 0; width: 100%;
 }
 .friend-item-avatar { font-size: 1.3rem; flex-shrink: 0; }
 .friend-item-name { flex: 1; font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2705,20 +2717,25 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 }
 .fr-profile:hover { opacity: 0.8; }
 .fr-profile:hover .friend-item-name { text-decoration: underline; text-underline-offset: 2px; }
-.friend-actions { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
+.friend-actions { display: flex; gap: 6px; width: 100%; align-items: stretch; }
 .fr-btn {
-    font-size: .7rem; padding: 4px 8px; border: none; border-radius: 0;
+    flex: 1; text-align: center;
+    font-size: .68rem; padding: 6px 8px; border: none; border-radius: 0;
     cursor: pointer; font-weight: 700; color: #fff; transition: opacity .15s; white-space: nowrap;
     text-transform: uppercase; letter-spacing: .03em;
 }
 .fr-btn:hover { opacity: .8; }
 .fr-accept { background: var(--accent-green, #339933); }
 .fr-decline { background: var(--accent-red, #b11203); }
-.fr-remove { background: transparent; color: var(--metro-text-dim, #999); border: 1px solid var(--metro-surface-hover, #444); border-radius: 0; }
+.fr-remove { flex: 0 0 30px; padding: 6px 0; background: transparent; color: var(--metro-text-dim, #999); border: 1px solid var(--metro-surface-hover, #444); border-radius: 0; }
 .fr-remove:hover { background: var(--accent-red, #b11203); color: #fff; opacity: 1; }
 .fr-dm { background: var(--accent-purple, #8c0095); }
 .fr-invite { background: var(--accent-green, #339933); }
-.fr-confirm-label { font-size: .72rem; color: var(--metro-text-dim, #999); white-space: nowrap; max-width: 70px; overflow: hidden; text-overflow: ellipsis; }
+.fr-confirm-label {
+    flex: 1; font-size: .72rem; color: var(--metro-text-dim, #999);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
+    display: flex; align-items: center;
+}
 .fr-confirm-yes { background: var(--accent-red, #b11203); }
 .fr-confirm-no { background: transparent; color: var(--metro-text-dim, #999); border: 1px solid var(--metro-surface-hover, #444); }
 .friend-online-dot {
@@ -2881,6 +2898,9 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     flex-shrink: 0;
 }
 .chat-message:hover .chat-msg-actions { display: flex; }
+/* В режиме редактирования служебные кнопки ✏️/🗑️ скрыты (лобби, игра, ЛС) */
+.chat-message[data-editing] .chat-msg-actions,
+.dm-msg[data-editing] .dm-msg-actions { display: none !important; }
 .chat-edit-btn,
 .chat-delete-btn {
     background: none;
@@ -2896,6 +2916,15 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 .chat-edit-btn:hover  { opacity: 1; background: var(--metro-surface-hover, rgba(255,255,255,.1)); }
 .chat-delete-btn:hover{ opacity: 1; background: rgba(220,53,69,.2); }
 
+/* Редактирование сообщения — единый стиль для лобби, игры и личных сообщений.
+   .chat-edit-row держит инпут и кнопки ✓/✕ в одной строке без переноса */
+.chat-edit-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    vertical-align: middle;
+    max-width: 100%;
+}
 .chat-edit-input {
     background: var(--metro-surface, #1a1a1a);
     border: 1px solid var(--accent-purple, #7c5cbf);
@@ -2903,14 +2932,14 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     color: var(--metro-text, #fff);
     padding: 2px 6px;
     font-size: .88em;
-    width: 100%;
+    flex: 0 1 200px;
+    min-width: 80px;
     box-sizing: border-box;
 }
 .chat-edit-actions {
     display: inline-flex;
     gap: 3px;
-    margin-left: 4px;
-    vertical-align: middle;
+    flex-shrink: 0;
 }
 .chat-edit-save,
 .chat-edit-cancel {
@@ -2935,6 +2964,124 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     font-style: italic;
     margin-left: 3px;
 }
+
+/* ==================== REPLY (ответ на сообщение) ==================== */
+.chat-reply-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: .7rem;
+    padding: 2px 4px;
+    border-radius: 4px;
+    opacity: .55;
+    transition: opacity .15s, background .15s;
+    line-height: 1;
+}
+.chat-reply-btn:hover { opacity: 1; background: var(--metro-surface-hover, rgba(255,255,255,.1)); }
+
+/* Цитата внутри сообщения */
+.chat-reply-quote {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    width: calc(100% - 4px);
+    max-width: 260px;
+    background: rgba(255,255,255,.06);
+    border: none;
+    border-left: 2px solid var(--accent-blue, #2196F3);
+    border-radius: 3px;
+    padding: 2px 7px;
+    margin: 0 0 2px;
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+}
+body.theme-light .chat-reply-quote { background: rgba(0,0,0,.05); }
+.chat-reply-quote:hover { background: rgba(255,255,255,.1); }
+body.theme-light .chat-reply-quote:hover { background: rgba(0,0,0,.09); }
+.chat-reply-quote-name {
+    font-size: .68rem;
+    font-weight: 600;
+    color: var(--accent-blue, #2196F3);
+}
+.chat-reply-quote-text {
+    font-size: .72rem;
+    opacity: .75;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Полоска «Ответ: …» над полем ввода */
+.chat-reply-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    background: rgba(124, 92, 191, .12);
+    border-left: 2px solid var(--accent-purple, #7c5cbf);
+    border-radius: 4px;
+    font-size: .75rem;
+}
+.chat-reply-icon { flex-shrink: 0; opacity: .8; }
+.chat-reply-text {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: .85;
+}
+.chat-reply-cancel {
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: var(--text-dim, #999);
+    font-size: .8rem;
+    padding: 2px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+    line-height: 1;
+}
+.chat-reply-cancel:hover { color: var(--metro-text, #fff); background: var(--metro-surface-hover, rgba(255,255,255,.1)); }
+
+/* Подсветка сообщения при переходе по цитате */
+.chat-flash { animation: chatFlash 1.5s ease; }
+@keyframes chatFlash {
+    0%, 65% { box-shadow: inset 0 0 0 2px var(--accent-purple, #7c5cbf); }
+    100%    { box-shadow: none; }
+}
+
+/* Тач-устройства: нет hover — служебные кнопки видны всегда (приглушённо) */
+@media (pointer: coarse) {
+    .chat-message .chat-msg-actions,
+    .dm-msg .dm-msg-actions { display: flex; opacity: .6; }
+}
+
+/* Разделитель непрочитанных сообщений глобального чата */
+.chat-unread-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 3px 0;
+    color: var(--accent-orange, #ff9800);
+    font-size: .62rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    white-space: nowrap;
+}
+.chat-unread-divider::before,
+.chat-unread-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--accent-orange, #ff9800);
+    opacity: .55;
+}
+.chat-unread-divider-label { flex-shrink: 0; }
 
 /* ==================== MENTION DROPDOWN ==================== */
 .mention-dropdown {
@@ -3133,6 +3280,25 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     transition: width 0.3s ease;
 }
 
+/* Свернутая карточка: все квесты выполнены */
+.quests-card.quests-card-done { padding: 0; overflow: hidden; }
+.quests-done-toggle {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; padding: 14px 16px;
+    background: none; border: none; cursor: pointer;
+    color: inherit; font: inherit; text-align: left;
+}
+.quests-done-toggle:hover { background: rgba(255,255,255,.04); }
+.quests-done-toggle .daily-reward-icon { font-size: 1.2rem; }
+.quests-done-label {
+    flex: 1; font-size: .8rem; font-weight: 600;
+    color: var(--accent-green, #4caf50); text-align: right;
+}
+.quests-chevron { color: var(--text-dim, #888); font-size: .8rem; flex-shrink: 0; width: 1em; }
+.quests-collapse { display: none; padding: 2px 16px 14px; }
+.quests-card.quests-card-done.quests-expanded .quests-collapse { display: block; }
+.quests-card.quests-card-done.quests-expanded { padding-bottom: 0; }
+
 .quest-right {
     flex-shrink: 0;
     display: flex;
@@ -3187,6 +3353,7 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 }
 .dm-msg-mine:hover  .dm-msg-actions,
 .dm-msg-theirs:hover .dm-msg-actions { display: flex; }
+.dm-edit-btn,
 .dm-delete-btn {
     background: none;
     border: none;
@@ -3198,7 +3365,57 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     transition: opacity .15s, background .15s;
     line-height: 1;
 }
+.dm-edit-btn:hover { opacity: 1; background: var(--metro-surface-hover, rgba(255,255,255,.1)); }
 .dm-delete-btn:hover { opacity: 1; background: rgba(220,53,69,.2); }
+
+/* Кнопка «Загрузить ещё» (пагинация истории DM) */
+.dm-load-more {
+    align-self: center;
+    background: none;
+    border: 1px solid var(--metro-surface-hover, #333);
+    border-radius: 12px;
+    color: var(--text-dim, #aaa);
+    cursor: pointer;
+    font-size: .72rem;
+    padding: 4px 14px;
+    margin: 4px 0;
+    transition: color .15s, border-color .15s;
+}
+.dm-load-more:hover { color: var(--metro-text, #fff); border-color: var(--accent-purple, #7c5cbf); }
+
+/* Счёт личных встреч в шапке DM */
+.dm-h2h {
+    margin-left: auto;
+    font-size: .72rem;
+    font-weight: 600;
+    color: var(--accent-green, #4caf50);
+    background: rgba(76, 175, 80, .12);
+    padding: 2px 8px;
+    border-radius: 10px;
+    white-space: nowrap;
+}
+
+/* ==================== SW UPDATE TOAST ==================== */
+.sw-update-toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--metro-surface, #1a1a1a);
+    border: 1px solid var(--metro-surface-hover, #333);
+    border-left: 3px solid var(--accent-purple, #7c5cbf);
+    padding: 10px 16px;
+    border-radius: 6px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+    z-index: var(--z-dialog, 2100);
+    animation: slideUp .3s ease-out;
+    max-width: calc(100vw - 32px);
+}
+.sw-update-text { font-size: .8rem; }
+.sw-update-btn { padding: 5px 14px; font-size: .8rem; flex-shrink: 0; }
 .dm-sender-btn {
     background: none;
     border: none;
@@ -3230,6 +3447,7 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     opacity: 0.6;
     margin-top: 6px;
     color: var(--text-dim, #aaa);
+    text-align: left;
 }
 
 /* ==================== ANNOUNCEMENTS FEED ==================== */

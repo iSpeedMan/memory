@@ -213,10 +213,15 @@
                 </div>
             </div>
             
-            <div id="reconnectOverlay" class="metro-modal hidden reconnect-overlay-style">
-                <div class="metro-modal-content text-center">
-                    <h2 id="reconnectMsg" class="metro-subtitle mb-l"></h2>
-                    <div id="reconnectCountdown" class="metro-title text-accent reconnect-countdown-style">30</div>
+            <div id="reconnectOverlay" class="metro-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reconnectMsg">
+                <div class="game-over-content reconnect-content">
+                    <div id="reconnectIcon" class="game-over-icon reconnect-icon">⏳</div>
+                    <h1 id="reconnectMsg" class="game-over-title reconnect-title"></h1>
+                    <p id="reconnectSub" class="game-over-subtitle"></p>
+                    <p id="reconnectNote" class="reconnect-note text-dim"></p>
+                    <div class="game-over-actions">
+                        <button type="button" id="reconnectLeaveBtn" class="metro-btn danger game-over-lobby-btn" data-i18n="leave_game_btn">Покинуть игру</button>
+                    </div>
                 </div>
             </div>
             
@@ -848,6 +853,7 @@
                 <div class="dm-header-row">
                     <button type="button" id="dmBackBtn" class="metro-btn-icon" aria-label="Back" data-i18n="btn_back" data-i18n-attr="aria-label">←</button>
                     <span id="dmChatHeader" class="dm-chat-name"></span>
+                    <span id="dmH2hBadge" class="dm-h2h hidden" title=""></span>
                 </div>
                 <div id="dmMessages" class="dm-messages"></div>
                 <div class="dm-input-row">

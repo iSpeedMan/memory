@@ -12,6 +12,8 @@ let friendsPanelOpen = false;
 function openFriendsPanel() {
     const panel = document.getElementById('friendsModal');
     if (!panel) return;
+    // Разрешение на системные уведомления — по жесту пользователя
+    if (typeof window.requestNotifyPermission === 'function') window.requestNotifyPermission();
     panel.classList.remove('hidden');
     friendsPanelOpen = true;
     showFriendsList();
@@ -37,6 +39,10 @@ if (_closeFriendsBtnEl) _closeFriendsBtnEl.onclick = closeFriendsPanel;
 
 document.addEventListener('click', (e) => {
     if (!friendsPanelOpen) return;
+    // Клик по элементу, уже удалённому из DOM (синхронная перерисовка внутри
+    // панели: edit-in-place, confirm-кнопки), не считается внешним —
+    // contains() для отсоединённого узла всегда false.
+    if (!(e.target instanceof Node) || !e.target.isConnected) return;
     const panel = document.getElementById('friendsModal');
     const btn = document.getElementById('friendsBtn');
     if (panel && btn && !panel.contains(e.target) && !btn.contains(e.target)) {
@@ -98,8 +104,10 @@ function renderFriendsList() {
                 const title = titleText ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(titleText)}</small>` : '';
                 return `
                 <div class="friend-item friend-request">
+                    <div class="friend-item-top">
                         <span class="friend-item-avatar ${frameClass}">${window.escHtml(r.requester_avatar || '😶')}</span>
                         <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(r.requester_name || '?')}${title}</span>
+                    </div>
                     <div class="friend-actions">
                         <button class="fr-btn fr-accept" data-req="${r.id}">${window.t('btn_accept')}</button>
                         <button class="fr-btn fr-decline" data-req="${r.id}">${window.t('btn_decline')}</button>
@@ -127,15 +135,17 @@ function renderFriendsList() {
             const titleText = window.titleName ? window.titleName(f.title_key, f.title_label) : f.title_label;
             const title = titleText ? `<small class="friend-item-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(titleText)}</small>` : '';
             return `<div class="friend-item">
-                <button class="fr-profile" data-username="${window.escHtml(fname)}" title="${window.t('view_profile') || 'View profile'}">
-                    <span class="friend-item-avatar ${frameClass}">${window.escHtml(favatar)}</span>
-                    <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(fname)}${title}${badge}</span>
-                </button>
-                <span class="friend-online-dot ${dotClass}" title="${isInGame ? window.escHtml(window.t('status_in_game')) : (isOnline ? window.escHtml(window.t('status_online')) : window.escHtml(window.t('status_offline')))}"></span>
+                <div class="friend-item-top">
+                    <button class="fr-profile" data-username="${window.escHtml(fname)}" title="${window.t('view_profile') || 'View profile'}">
+                        <span class="friend-item-avatar ${frameClass}">${window.escHtml(favatar)}</span>
+                        <span class="friend-item-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(fname)}${title}${badge}</span>
+                    </button>
+                    <span class="friend-online-dot ${dotClass}" title="${isInGame ? window.escHtml(window.t('status_in_game')) : (isOnline ? window.escHtml(window.t('status_online')) : window.escHtml(window.t('status_offline')))}"></span>
+                </div>
                 <div class="friend-actions">
                     <button class="fr-btn fr-dm" data-friend="${fid}" data-name="${window.escHtml(fname)}" data-avatar="${window.escHtml(favatar)}">${window.t('btn_open_dm')}</button>
                     <button class="fr-btn fr-invite" data-friend="${fid}" data-name="${window.escHtml(fname)}">${window.t('btn_invite_game')}</button>
-                    <button class="fr-btn fr-remove" data-friend="${fid}" data-name="${window.escHtml(fname)}">✕</button>
+                    <button class="fr-btn fr-remove" data-friend="${fid}" data-name="${window.escHtml(fname)}" title="${window.t('btn_remove_friend')}">✕</button>
                 </div>
             </div>`;
         }).join('');
@@ -176,15 +186,15 @@ function openDmChat(friendId, friendName, friendAvatar) {
     if (lv) lv.classList.add('hidden');
     dv.classList.remove('hidden');
     if (hdr) hdr.textContent = `${friendAvatar} ${friendName}`;
+    if (typeof _dmReplyBar !== 'undefined' && _dmReplyBar) _dmReplyBar.clear();
+    const h2h = document.getElementById('dmH2hBadge');
+    if (h2h) h2h.classList.add('hidden');
     msgs.innerHTML = `<div class="dm-empty-hint text-dim">${window.t('dm_empty')}</div>`;
     window.socket.emit('getDmHistory', { friendId });
+    window.socket.emit('getHeadToHead', { friendId });
 }
 
-function appendDmMessage(msg, forceMine) {
-    const msgs = document.getElementById('dmMessages');
-    if (!msgs) return;
-    const hint = msgs.querySelector('.dm-empty-hint');
-    if (hint) hint.remove();
+function createDmMsgEl(msg, forceMine) {
     const isMine = forceMine !== undefined ? forceMine : (msg.senderId !== currentDmFriendId);
     const div = document.createElement('div');
     div.className = `dm-msg ${isMine ? 'dm-msg-mine' : 'dm-msg-theirs'}`;
@@ -215,19 +225,89 @@ function appendDmMessage(msg, forceMine) {
     }
     const bubble = document.createElement('div');
     bubble.className = 'dm-bubble';
-    bubble.innerHTML = typeof window.renderChatText === 'function'
+    // Цитата (денормализована при отправке — исходное сообщение могло быть удалено)
+    const replyHtml = (msg.reply && msg.reply.id)
+        ? `<button type="button" class="chat-reply-quote" data-reply-id="${window.escHtml(msg.reply.id)}"><span class="chat-reply-quote-name">${window.escHtml(msg.reply.name || '')}</span><span class="chat-reply-quote-text">${window.escHtml(msg.reply.text || '')}</span></button>`
+        : '';
+    const editedTag = msg.edited
+        ? ` <em class="chat-msg-edited">${window.t ? window.t('chat_edited') : '(edited)'}</em>` : '';
+    bubble.innerHTML = replyHtml + `<span class="chat-msg-body">` + (typeof window.renderChatText === 'function'
         ? window.renderChatText(msg.content || '')
-        : window.escHtml(msg.content || '');
+        : window.escHtml(msg.content || '')) + editedTag + `</span>`;
     div.appendChild(bubble);
-    if (isMine && msg.id) {
+    if (msg.id) {
+        // ↩ у всех, ✏️/🗑️ только у своих
         const actions = document.createElement('div');
         actions.className = 'dm-msg-actions';
-        actions.innerHTML = `<button class="dm-delete-btn" title="${window.t ? window.t('chat_delete') : 'Delete'}">🗑️</button>`;
+        actions.innerHTML = `<button class="chat-reply-btn" title="${window.t ? window.escHtml(window.t('chat_reply') || 'Reply') : 'Reply'}">↩</button>` +
+            (isMine ? `<button class="dm-edit-btn" title="${window.t ? window.escHtml(window.t('chat_edit')) : 'Edit'}">✏️</button>` +
+            `<button class="dm-delete-btn" title="${window.t ? window.escHtml(window.t('chat_delete')) : 'Delete'}">🗑️</button>` : '');
         div.appendChild(actions);
     }
-    msgs.appendChild(div);
+    return div;
+}
+
+function appendDmMessage(msg, forceMine) {
+    const msgs = document.getElementById('dmMessages');
+    if (!msgs) return;
+    const hint = msgs.querySelector('.dm-empty-hint');
+    if (hint) hint.remove();
+    msgs.appendChild(createDmMsgEl(msg, forceMine));
     msgs.scrollTop = msgs.scrollHeight;
 }
+
+function setupDmEditInPlace(msgEl) {
+    const bubble = msgEl.querySelector('.dm-bubble');
+    if (!bubble || msgEl.dataset.editing) return;
+    msgEl.dataset.editing = '1';
+    const origHtml = bubble.innerHTML;
+    // Текст в .chat-msg-body — цитата в инпут не попадает
+    const bodyEl = bubble.querySelector('.chat-msg-body') || bubble;
+    const origText = bodyEl.textContent.trim()
+        .replace(/[\u00a0]?\(edited\)$/, '').replace(/[\u00a0]?\(ред\.\)$/, '').trim();
+    bubble.innerHTML = `<span class="chat-edit-row"><input class="chat-edit-input" value="${window.escHtml(origText)}" maxlength="500">` +
+        `<span class="chat-edit-actions"><button class="chat-edit-save" title="${window.escHtml(window.t('btn_save'))}">✓</button>` +
+        `<button class="chat-edit-cancel" title="${window.escHtml(window.t('btn_cancel'))}">✕</button></span></span>`;
+    const input = bubble.querySelector('.chat-edit-input');
+    if (input) { input.focus(); input.select(); }
+    // stopPropagation обязателен: save/cancel синхронно перерисовывают bubble,
+    // кнопка удаляется из DOM, и «отсоединённый» клик доходил до document-обработчика
+    // закрытия панели (contains(detached) === false) — окно друзей закрывалось.
+    function save(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        const newText = input ? input.value.trim() : '';
+        if (newText && msgEl.dataset.dmMsgId) {
+            window.socket.emit('editDm', { msgId: msgEl.dataset.dmMsgId, newContent: newText });
+        }
+        delete msgEl.dataset.editing;
+        bubble.innerHTML = origHtml;
+    }
+    function cancel(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        delete msgEl.dataset.editing;
+        bubble.innerHTML = origHtml;
+    }
+    bubble.querySelector('.chat-edit-save')?.addEventListener('click', save);
+    bubble.querySelector('.chat-edit-cancel')?.addEventListener('click', cancel);
+    if (input) input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+        if (e.key === 'Escape') cancel();
+    });
+}
+
+window.socket.on('dmMessageEdited', (data) => {
+    if (!data || !data.msgId) return;
+    const msgEl = document.querySelector(`[data-dm-msg-id="${data.msgId}"]`);
+    if (!msgEl) return;
+    const bubble = msgEl.querySelector('.dm-bubble');
+    if (bubble && !msgEl.dataset.editing) {
+        const editedTag = ` <em class="chat-msg-edited">${window.t('chat_edited') || '(edited)'}</em>`;
+        const body = bubble.querySelector('.chat-msg-body') || bubble;
+        body.innerHTML = (typeof window.renderChatText === 'function'
+            ? window.renderChatText(data.newContent || '')
+            : window.escHtml(data.newContent || '')) + editedTag;
+    }
+});
 
 window.socket.on('dmMessageDeleted', (data) => {
     if (!data || !data.msgId) return;
@@ -241,12 +321,46 @@ document.addEventListener('click', (e) => {
         if (typeof openPublicProfile === 'function') openPublicProfile(senderBtn.dataset.username);
         return;
     }
+    const replyBtn = e.target.closest('.chat-reply-btn');
+    if (replyBtn) {
+        const msgEl = replyBtn.closest('[data-dm-msg-id]');
+        if (msgEl && _dmReplyBar) {
+            const nameEl = msgEl.querySelector('.dm-sender-name');
+            const body = msgEl.querySelector('.chat-msg-body') || msgEl.querySelector('.dm-bubble');
+            _dmReplyBar.set({
+                id: msgEl.dataset.dmMsgId,
+                name: nameEl ? nameEl.textContent : (window.currentUsername || ''),
+                text: body ? body.textContent : ''
+            });
+        }
+        return;
+    }
+    const quoteBtn = e.target.closest('.chat-reply-quote');
+    if (quoteBtn) {
+        const msgs = document.getElementById('dmMessages');
+        const rid = quoteBtn.dataset.replyId;
+        const target = (msgs && rid) ? msgs.querySelector(`[data-dm-msg-id="${CSS.escape(rid)}"]`) : null;
+        if (target) {
+            target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            target.classList.remove('chat-flash');
+            void target.offsetWidth;
+            target.classList.add('chat-flash');
+            setTimeout(() => target.classList.remove('chat-flash'), 1500);
+        }
+        return;
+    }
     const delBtn = e.target.closest('.dm-delete-btn');
     if (delBtn) {
         const msgEl = delBtn.closest('[data-dm-msg-id]');
         if (msgEl && msgEl.dataset.dmMsgId) {
             window.socket.emit('deleteDm', { msgId: parseInt(msgEl.dataset.dmMsgId, 10) });
         }
+        return;
+    }
+    const editBtn = e.target.closest('.dm-edit-btn');
+    if (editBtn) {
+        const msgEl = editBtn.closest('[data-dm-msg-id]');
+        if (msgEl) setupDmEditInPlace(msgEl);
     }
 });
 
@@ -317,6 +431,10 @@ window.socket.on('friendGameInvite', (data) => {
     if (typeof window.reRenderRooms === 'function') window.reRenderRooms();
     updateFriendInviteNotice();
     if (typeof window.showToast === 'function') window.showToast(`🎮 ${window.escHtml(data.fromAvatar)} ${window.escHtml(data.fromName)} ${window.t('friend_game_invite').replace('{name}', '').trim()}`);
+    // Вкладка в фоне — системное уведомление
+    if (typeof window.showPageNotification === 'function') {
+        window.showPageNotification(data.fromName || 'Metro Memory', (window.t('friend_game_invite') || '').replace('{name}', '').trim());
+    }
     setTimeout(() => {
         window.friendInvitedRooms.delete(data.roomId);
         if (typeof window.reRenderRooms === 'function') window.reRenderRooms();
@@ -334,6 +452,10 @@ window.socket.on('dmMessage', (msg) => {
         updateFriendsBadge();
         if (friendsPanelOpen) renderFriendsList();
         if (typeof window.showToast === 'function') window.showToast(`💬 ${window.escHtml(msg.senderName)}: ${window.escHtml(msg.content.substring(0, 50))}`);
+        // Вкладка в фоне — системное уведомление
+        if (typeof window.showPageNotification === 'function') {
+            window.showPageNotification(msg.senderName || 'Metro Memory', (msg.content || '').substring(0, 80));
+        }
     }
 });
 
@@ -341,15 +463,66 @@ window.socket.on('dmSent', (msg) => {
     if (currentDmFriendId !== null) appendDmMessage(msg, true);
 });
 
+let _dmHasMore = false;
+
+// Кнопка «Загрузить ещё» вверху переписки (видна, если есть более старые)
+function updateDmLoadMore(msgs) {
+    let btn = msgs.querySelector('.dm-load-more');
+    if (_dmHasMore) {
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'dm-load-more';
+            btn.textContent = window.t('dm_load_more') || 'Load more';
+            btn.addEventListener('click', () => {
+                if (currentDmFriendId === null) return;
+                const first = msgs.querySelector('[data-dm-msg-id]');
+                const before = first ? parseInt(first.dataset.dmMsgId, 10) : NaN;
+                if (before) window.socket.emit('getDmHistory', { friendId: currentDmFriendId, before });
+            });
+            msgs.insertBefore(btn, msgs.firstChild);
+        }
+    } else if (btn) {
+        btn.remove();
+    }
+}
+
 window.socket.on('dmHistory', (data) => {
     const msgs = document.getElementById('dmMessages');
     if (!msgs || currentDmFriendId !== data.friendId) return;
-    msgs.innerHTML = '';
-    if (!data.messages || data.messages.length === 0) {
-        msgs.innerHTML = `<div class="dm-empty-hint text-dim">${window.t('dm_empty')}</div>`;
-        return;
+    const older = !!data.older;
+    const list = data.messages || [];
+    _dmHasMore = !!data.hasMore;
+    const oldBtn = msgs.querySelector('.dm-load-more');
+    if (oldBtn) oldBtn.remove();
+    if (!older) {
+        msgs.innerHTML = '';
+        if (!list.length) {
+            msgs.innerHTML = `<div class="dm-empty-hint text-dim">${window.t('dm_empty')}</div>`;
+            updateDmLoadMore(msgs);
+            return;
+        }
+        list.forEach(msg => appendDmMessage(msg));
+    } else {
+        // Догружаем старые сверху, сохраняя позицию вьюпорта
+        const prevHeight = msgs.scrollHeight;
+        const frag = document.createDocumentFragment();
+        list.forEach(msg => frag.appendChild(createDmMsgEl(msg)));
+        msgs.insertBefore(frag, msgs.firstChild);
+        msgs.scrollTop += (msgs.scrollHeight - prevHeight);
     }
-    data.messages.forEach(msg => appendDmMessage(msg));
+    updateDmLoadMore(msgs);
+});
+
+window.socket.on('headToHead', (data) => {
+    if (!data || currentDmFriendId !== data.friendId) return;
+    const badge = document.getElementById('dmH2hBadge');
+    if (!badge) return;
+    if (!data.total) { badge.classList.add('hidden'); return; }
+    const draws = data.draws ? ` (${data.draws}🤝)` : '';
+    badge.textContent = `⚔ ${data.wins}:${data.losses}${draws}`;
+    badge.title = window.t('h2h_label') || 'Head-to-Head';
+    badge.classList.remove('hidden');
 });
 
 window.socket.on('dmError', (data) => {
@@ -442,12 +615,18 @@ if (_dmBackBtn) _dmBackBtn.onclick = showFriendsList;
 
 const _dmInput = document.getElementById('dmInput');
 const _dmSendBtn = document.getElementById('dmSendBtn');
+// Полоска «Ответ: …» над полем ввода DM
+const _dmReplyBar = (typeof window.setupReplyBar === 'function') ? window.setupReplyBar(_dmInput) : null;
 function sendDm() {
     if (!_dmInput || currentDmFriendId === null) return;
     const content = _dmInput.value.trim();
     if (!content) return;
-    window.socket.emit('sendDm', { receiverId: currentDmFriendId, content });
+    const replyTo = _dmReplyBar ? _dmReplyBar.get() : null;
+    window.socket.emit('sendDm', replyTo
+        ? { receiverId: currentDmFriendId, content, replyTo }
+        : { receiverId: currentDmFriendId, content });
     _dmInput.value = '';
+    if (_dmReplyBar) _dmReplyBar.clear();
 }
 if (_dmSendBtn) _dmSendBtn.onclick = sendDm;
 if (_dmInput && typeof window.setupMentionInput === 'function') window.setupMentionInput(_dmInput);

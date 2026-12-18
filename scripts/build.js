@@ -113,6 +113,18 @@ async function build() {
         if (fs.existsSync(src)) copyDir(src, path.join(distDir, dir));
     }
 
+    // Каждая сборка — новая версия SW-кэша: клиенты получают событие updatefound
+    // (тост «Доступна новая версия»), а старые кэши вычищаются в activate.
+    const swDist = path.join(distDir, 'sw.js');
+    if (fs.existsSync(swDist)) {
+        let sw = fs.readFileSync(swDist, 'utf8');
+        const m = sw.match(/CACHE_VERSION\s*=\s*'v(\d+)'/);
+        if (m) {
+            sw = sw.replace(/CACHE_VERSION\s*=\s*'v\d+'/, `CACHE_VERSION = 'v${Number(m[1]) + 1}'`);
+            fs.writeFileSync(swDist, sw);
+        }
+    }
+
     const uploadsDir = path.join(root, 'uploads');
     if (fs.existsSync(uploadsDir)) copyDir(uploadsDir, path.join(distDir, 'uploads'));
 

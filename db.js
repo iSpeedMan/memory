@@ -249,10 +249,28 @@ if (conf.dbType === 'sqlite') {
             receiver_id INTEGER NOT NULL,
             content TEXT NOT NULL,
             is_read INTEGER DEFAULT 0,
+            edited INTEGER DEFAULT 0,
+            reply_to INTEGER,
+            reply_name TEXT,
+            reply_text TEXT,
             sent_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`);
         db.run('CREATE INDEX IF NOT EXISTS idx_dm_conv ON direct_messages(sender_id, receiver_id)');
         db.run('CREATE INDEX IF NOT EXISTS idx_dm_recv ON direct_messages(receiver_id, is_read)');
+
+        // Idempotent upgrade: в старых базах у direct_messages нет edited/reply-колонок
+        db.all('PRAGMA table_info(direct_messages)', [], (err, cols) => {
+            if (err || !cols) return;
+            const existing = new Set(cols.map(c => c.name));
+            [
+                ['edited',     'ALTER TABLE direct_messages ADD COLUMN edited INTEGER DEFAULT 0'],
+                ['reply_to',   'ALTER TABLE direct_messages ADD COLUMN reply_to INTEGER'],
+                ['reply_name', 'ALTER TABLE direct_messages ADD COLUMN reply_name TEXT'],
+                ['reply_text', 'ALTER TABLE direct_messages ADD COLUMN reply_text TEXT'],
+            ].forEach(([name, sql]) => {
+                if (!existing.has(name)) db.run(sql);
+            });
+        });
 
         db.run(`CREATE TABLE IF NOT EXISTS user_categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -468,6 +486,10 @@ if (conf.dbType === 'sqlite') {
         receiver_id INT NOT NULL,
         content TEXT NOT NULL,
         is_read TINYINT DEFAULT 0,
+        edited TINYINT DEFAULT 0,
+        reply_to INT NULL,
+        reply_name VARCHAR(64) NULL,
+        reply_text VARCHAR(180) NULL,
         sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_dm_conv (sender_id, receiver_id),
         INDEX idx_dm_recv (receiver_id, is_read)
@@ -556,6 +578,10 @@ if (conf.dbType === 'sqlite') {
         ['categories', 'repr_emoji', 'VARCHAR(20)'],
         ['user_categories', 'image_url', 'VARCHAR(500)'],
         ['user_categories', 'repr_emoji', 'VARCHAR(20)'],
+        ['direct_messages', 'edited', 'TINYINT DEFAULT 0'],
+        ['direct_messages', 'reply_to', 'INT NULL'],
+        ['direct_messages', 'reply_name', 'VARCHAR(64) NULL'],
+        ['direct_messages', 'reply_text', 'VARCHAR(180) NULL'],
         ['leaderboard', 'user_id', 'INT NULL']
     ];
     mysqlColumns.forEach(([table, column, definition]) => {

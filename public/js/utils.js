@@ -125,3 +125,97 @@ window.fetchCsrfToken = async function() {
         return _orig(url, options);
     };
 })();
+
+// ==================== REPLY BAR (ответ на сообщение) ====================
+// Полоска «Ответ: {имя}: {текст}» над полем ввода чата.
+// Используется во всех трёх чатах: лобби, игра, личные сообщения.
+window.setupReplyBar = function(input) {
+    if (!input) return null;
+    const anchor = input.parentElement || input;
+    const bar = document.createElement('div');
+    bar.className = 'chat-reply-bar hidden';
+    bar.innerHTML = `<span class="chat-reply-icon">↩</span>` +
+        `<span class="chat-reply-text"></span>` +
+        `<button type="button" class="chat-reply-cancel" aria-label="✕">✕</button>`;
+    if (anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor);
+    let pending = null;
+    function render() {
+        const textEl = bar.querySelector('.chat-reply-text');
+        if (!pending || !textEl) { bar.classList.add('hidden'); return; }
+        const tpl = window.tOpt('chat_replying') || 'Replying to {name}';
+        textEl.textContent = tpl.replace('{name}', pending.name) + ': ' + pending.text;
+        bar.classList.remove('hidden');
+    }
+    bar.querySelector('.chat-reply-cancel').addEventListener('click', () => {
+        pending = null;
+        render();
+    });
+    return {
+        // msg: {id, name?, username?, senderName?, text?|content?}
+        set(msg) {
+            if (!msg || msg.id === undefined || msg.id === null) return;
+            pending = {
+                id: String(msg.id),
+                name: msg.name || msg.username || msg.senderName || '',
+                text: ((msg.text !== undefined ? msg.text : msg.content) || '').substring(0, 80)
+            };
+            render();
+        },
+        get() { return pending ? pending.id : null; },
+        clear() { pending = null; render(); },
+    };
+};
+
+// ==================== ФОНОВЫЕ УВЕДОМЛЕНИЯ (Notification API) ====================
+window.showPageNotification = function(title, body) {
+    try {
+        if (!document.hidden) return;
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        const n = new Notification(title || 'Metro Memory', {
+            body: (body || '').substring(0, 120),
+            icon: '/icons/favicon-192.png',
+            tag: 'metro-memory'
+        });
+        n.onclick = () => { try { window.focus(); } catch (_) {} try { n.close(); } catch (_) {} };
+        setTimeout(() => { try { n.close(); } catch (_) {} }, 6000);
+    } catch (_) {}
+};
+
+// Запрос разрешения — только по явному действию пользователя (жест)
+window.requestNotifyPermission = function() {
+    try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'default') return;
+        if (typeof Notification.requestPermission === 'function') Notification.requestPermission();
+    } catch (_) {}
+};
+
+// ==================== SERVICE WORKER: регистрация + тост обновления ====================
+(function() {
+    if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+    let hadController = !!navigator.serviceWorker.controller;
+    let refreshing = false;
+
+    function showSwUpdateToast() {
+        if (document.getElementById('swUpdateToast')) return;
+        const el = document.createElement('div');
+        el.id = 'swUpdateToast';
+        el.className = 'sw-update-toast';
+        const msg = (window.tOpt && window.tOpt('sw_update_toast')) || 'A new version is available';
+        const btn = (window.tOpt && window.tOpt('sw_update_btn')) || 'Reload';
+        el.innerHTML = `<span class="sw-update-text">${window.escHtml(msg)}</span>` +
+            `<button type="button" class="metro-btn primary sw-update-btn">${window.escHtml(btn)}</button>`;
+        el.querySelector('.sw-update-btn').addEventListener('click', () => {
+            refreshing = true;
+            location.reload();
+        });
+        document.body.appendChild(el);
+    }
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Первый контроллер — обычная установка; тост только когда страница
+        // уже контролировалась старым SW и пришёл новый
+        if (hadController && !refreshing) showSwUpdateToast();
+        hadController = true;
+    });
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();

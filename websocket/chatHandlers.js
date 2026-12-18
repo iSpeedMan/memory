@@ -130,6 +130,8 @@ const chatCleanupInterval = setInterval(() => {
         }
     }
 }, 5 * 60 * 1000);
+// Не держим event loop: без этого Jest виснет «failed to exit gracefully»
+if (typeof chatCleanupInterval.unref === 'function') chatCleanupInterval.unref();
 
 function clearChatCleanupInterval() {
     clearInterval(chatCleanupInterval);
@@ -202,12 +204,25 @@ function setupChatHandlers(io, socket, session) {
 
             const targetRoom = getSocketRoom(socket);
             const cosmetics = await getChatCosmetics(userId);
+
+            // Цитата: только сообщение из истории этой же комнаты, сниппет денормализован
+            let reply = null;
+            const replyId = typeof payload.replyTo === 'string' ? payload.replyTo : '';
+            if (replyId) {
+                const hist = await getChatHistoryData(targetRoom);
+                const target = (hist || []).find(m => m.id === replyId);
+                if (target) {
+                    reply = { id: target.id, name: target.username || '', text: (target.text || '').substring(0, 80) };
+                }
+            }
+
             const msg = {
                 id: generateMsgId(), userId, username, avatar, text: censored, ts: now,
                 frameClass: cosmetics.frameClass || null,
                 titleLabel: cosmetics.titleLabel || null,
                 titleColor: cosmetics.titleColor || null,
                 nameColor: cosmetics.nameColor || null,
+                reply,
             };
             addToChatHistory(targetRoom, msg);
             io.to(targetRoom).emit('chatMessage', msg);
