@@ -187,6 +187,11 @@ function openDmChat(friendId, friendName, friendAvatar) {
     dv.classList.remove('hidden');
     if (hdr) hdr.textContent = `${friendAvatar} ${friendName}`;
     if (typeof _dmReplyBar !== 'undefined' && _dmReplyBar) _dmReplyBar.clear();
+    if (window._dmTyping) window._dmTyping.hide();
+    if (typeof _dmInput !== 'undefined' && _dmInput) {
+        _dmInput.value = (() => { try { return localStorage.getItem('mm_draft_dm_' + friendId) || ''; } catch (_) { return ''; } })();
+        updateDmCharCounter();
+    }
     const h2h = document.getElementById('dmH2hBadge');
     if (h2h) h2h.classList.add('hidden');
     msgs.innerHTML = `<div class="dm-empty-hint text-dim">${window.t('dm_empty')}</div>`;
@@ -199,6 +204,7 @@ function createDmMsgEl(msg, forceMine) {
     const div = document.createElement('div');
     div.className = `dm-msg ${isMine ? 'dm-msg-mine' : 'dm-msg-theirs'}`;
     if (msg.id) div.dataset.dmMsgId = String(msg.id);
+    div.dataset.ts = String(window.parseChatTs ? (window.parseChatTs(msg.sentAt) || '') : (msg.sentAt || ''));
     if (!isMine) {
         const senderBtn = document.createElement('button');
         senderBtn.className = 'dm-sender-btn';
@@ -231,9 +237,13 @@ function createDmMsgEl(msg, forceMine) {
         : '';
     const editedTag = msg.edited
         ? ` <em class="chat-msg-edited">${window.t ? window.t('chat_edited') : '(edited)'}</em>` : '';
+    // Галочка прочтения на своих сообщениях: ✓ отправлено, ✓✓ прочитано
+    const readCheck = (isMine && msg.id)
+        ? `<span class="dm-read-check${msg.isRead ? ' dm-read-yes' : ''}" title="${window.escHtml(msg.isRead ? (window.t ? window.t('dm_read_title') : 'Read') : (window.t ? window.t('dm_sent_title') : 'Sent'))}">${msg.isRead ? '✓✓' : '✓'}</span>`
+        : '';
     bubble.innerHTML = replyHtml + `<span class="chat-msg-body">` + (typeof window.renderChatText === 'function'
         ? window.renderChatText(msg.content || '')
-        : window.escHtml(msg.content || '')) + editedTag + `</span>`;
+        : window.escHtml(msg.content || '')) + editedTag + `</span>` + readCheck;
     div.appendChild(bubble);
     if (msg.id) {
         // ↩ у всех, ✏️/🗑️ только у своих
@@ -253,7 +263,16 @@ function appendDmMessage(msg, forceMine) {
     const hint = msgs.querySelector('.dm-empty-hint');
     if (hint) hint.remove();
     msgs.appendChild(createDmMsgEl(msg, forceMine));
+    rebuildDmDateDividers(msgs);
     msgs.scrollTop = msgs.scrollHeight;
+}
+
+// Разделители дат в переписке (сообщения несут dataset.ts)
+function dmGetTs(el) {
+    return (el.dataset && el.dataset.ts) ? (Number(el.dataset.ts) || window.parseChatTs(el.dataset.ts)) : null;
+}
+function rebuildDmDateDividers(msgs) {
+    if (typeof window.rebuildChatDateDividers === 'function') window.rebuildChatDateDividers(msgs, dmGetTs);
 }
 
 function setupDmEditInPlace(msgEl) {
@@ -444,6 +463,8 @@ window.socket.on('friendGameInvite', (data) => {
 
 window.socket.on('dmMessage', (msg) => {
     const isOpen = friendsPanelOpen && currentDmFriendId === msg.senderId;
+    // Звук входящего личного сообщения
+    if (typeof window.playMsgSound === 'function') window.playMsgSound();
     if (isOpen) {
         appendDmMessage(msg, false);
         window.socket.emit('markDmRead', { friendId: msg.senderId });
@@ -490,6 +511,7 @@ function updateDmLoadMore(msgs) {
 window.socket.on('dmHistory', (data) => {
     const msgs = document.getElementById('dmMessages');
     if (!msgs || currentDmFriendId !== data.friendId) return;
+    if (window._dmTyping) window._dmTyping.hide();
     const older = !!data.older;
     const list = data.messages || [];
     _dmHasMore = !!data.hasMore;
@@ -510,8 +532,27 @@ window.socket.on('dmHistory', (data) => {
         list.forEach(msg => frag.appendChild(createDmMsgEl(msg)));
         msgs.insertBefore(frag, msgs.firstChild);
         msgs.scrollTop += (msgs.scrollHeight - prevHeight);
+        rebuildDmDateDividers(msgs); // даты пересчитываются по всем сообщениям
     }
     updateDmLoadMore(msgs);
+});
+
+// Автор увидел мои сообщения: апгрейдим галочки ✓ → ✓✓
+window.socket.on('dmRead', (data) => {
+    if (!data || !Array.isArray(data.ids)) return;
+    data.ids.forEach(id => {
+        const el = document.querySelector(`[data-dm-msg-id="${CSS.escape(String(id))}"] .dm-read-check`);
+        if (el) {
+            el.classList.add('dm-read-yes');
+            el.textContent = '✓✓';
+        }
+    });
+});
+
+// Друг набирает сообщение
+window.socket.on('dmTyping', (data) => {
+    if (!data || friendsPanelOpen !== true || currentDmFriendId !== data.from) return;
+    if (window._dmTyping) window._dmTyping.show(data.name);
 });
 
 window.socket.on('headToHead', (data) => {
@@ -615,8 +656,42 @@ if (_dmBackBtn) _dmBackBtn.onclick = showFriendsList;
 
 const _dmInput = document.getElementById('dmInput');
 const _dmSendBtn = document.getElementById('dmSendBtn');
+const _dmCharCounter = document.getElementById('dmCharCounter');
 // Полоска «Ответ: …» над полем ввода DM
 const _dmReplyBar = (typeof window.setupReplyBar === 'function') ? window.setupReplyBar(_dmInput) : null;
+// «Печатает…» — сразу под лентой сообщений
+{
+    const dmBox = document.getElementById('dmMessages');
+    if (dmBox && typeof window.createTypingIndicator === 'function') {
+        window._dmTyping = window.createTypingIndicator();
+        dmBox.insertAdjacentElement('afterend', window._dmTyping.el);
+    }
+}
+function updateDmCharCounter() {
+    if (!_dmInput || !_dmCharCounter) return;
+    const len = _dmInput.value.length;
+    if (len > 400) {
+        _dmCharCounter.textContent = `${len}/500`;
+        _dmCharCounter.classList.toggle('dm-char-warn', len >= 480);
+        _dmCharCounter.classList.remove('hidden');
+    } else {
+        _dmCharCounter.classList.add('hidden');
+    }
+}
+// Не чаще раза в 2 секунды
+let _lastDmTypingSent = 0;
+if (_dmInput) {
+    _dmInput.addEventListener('input', () => {
+        if (currentDmFriendId !== null) {
+            try { localStorage.setItem('mm_draft_dm_' + currentDmFriendId, _dmInput.value); } catch (_) {}
+        }
+        updateDmCharCounter();
+        const now = Date.now();
+        if (currentDmFriendId === null || now - _lastDmTypingSent < 2000) return;
+        _lastDmTypingSent = now;
+        window.socket.emit('dmTyping', { friendId: currentDmFriendId });
+    });
+}
 function sendDm() {
     if (!_dmInput || currentDmFriendId === null) return;
     const content = _dmInput.value.trim();
@@ -626,6 +701,8 @@ function sendDm() {
         ? { receiverId: currentDmFriendId, content, replyTo }
         : { receiverId: currentDmFriendId, content });
     _dmInput.value = '';
+    try { localStorage.removeItem('mm_draft_dm_' + currentDmFriendId); } catch (_) {}
+    updateDmCharCounter();
     if (_dmReplyBar) _dmReplyBar.clear();
 }
 if (_dmSendBtn) _dmSendBtn.onclick = sendDm;

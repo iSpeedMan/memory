@@ -278,6 +278,13 @@ function setupChatHandlers(io, socket, session) {
         io.to(targetRoom).emit('chatMessageEdited', { msgId, newText: censored });
     }
 
+    // Индикатор набора текста: остальным в комнате (лобби/игровой чат)
+    socket.on('chatTyping', async () => {
+        if (!(await wsRateLimit(session.userId, 'chatTyping', 4, 3000))) return;
+        const targetRoom = getSocketRoom(socket);
+        socket.to(targetRoom).emit('chatTyping', { userId: session.userId, username: session.username || 'Anonymous' });
+    });
+
     socket.on('sendChat', onSendChat);
     socket.on('getChatHistory', onGetChatHistory);
     socket.on('deleteChatMessage', onDeleteChatMessage);

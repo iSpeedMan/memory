@@ -166,6 +166,108 @@ window.setupReplyBar = function(input) {
     };
 };
 
+// ==================== ЗВУК НОВОГО СООБЩЕНИЯ (WebAudio, без файлов) ====================
+// Тихий «pop»: осциллятор с быстрой огибающей. Уважает мут из audio.js
+// (localStorage appMuted) и не создаёт AudioContext, пока страница без жеста.
+window.playMsgSound = function() {
+    try {
+        if (localStorage.getItem('appMuted') === 'true') return;
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!window._msgAudioCtx) window._msgAudioCtx = new Ctx();
+        const ctx = window._msgAudioCtx;
+        if (ctx.state === 'suspended') { ctx.resume().catch(() => {}); return; }
+        const t0 = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, t0);
+        osc.frequency.exponentialRampToValueAtTime(1320, t0 + 0.08);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(0.12, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.2);
+    } catch (_) {}
+};
+
+// ==================== ИНДИКАТОР «ПЕЧАТАЕТ…» ====================
+// Возвращается { el, show(name), hide() }; el вставляется в разметку чата,
+// показывает «{имя} печатает…» с анимированными точками, самогаснет через 4 с.
+window.createTypingIndicator = function() {
+    const el = document.createElement('div');
+    el.className = 'chat-typing';
+    el.innerHTML = `<span class="chat-typing-text"></span><span class="chat-typing-dots"><i></i><i></i><i></i></span>`;
+    let timer = null;
+    return {
+        el,
+        show(name) {
+            const t = el.querySelector('.chat-typing-text');
+            if (t) t.textContent = (name ? name + ' ' : '') + (window.t ? window.t('typing_label') : 'typing…');
+            el.classList.add('active');
+            clearTimeout(timer);
+            timer = setTimeout(() => el.classList.remove('active'), 4000);
+        },
+        hide() { clearTimeout(timer); el.classList.remove('active'); },
+    };
+};
+
+// ==================== РАЗДЕЛИТЕЛИ ДАТ В ЧАТАХ ====================
+window.chatDayKey = function(input) {
+    const d = (input instanceof Date) ? input : new Date(input);
+    if (isNaN(d)) return null;
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
+window.formatChatDay = function(input) {
+    const d = (input instanceof Date) ? input : new Date(input);
+    if (isNaN(d)) return '';
+    const key = window.chatDayKey(d);
+    if (key === window.chatDayKey(new Date())) return window.t ? window.t('date_today') : 'Today';
+    if (key === window.chatDayKey(new Date(Date.now() - 86400000))) return window.t ? window.t('date_yesterday') : 'Yesterday';
+    const loc = window.currentLang === 'ru' ? 'ru-RU' : 'en-US';
+    try { return d.toLocaleDateString(loc, { day: 'numeric', month: 'long' }); }
+    catch (_) { return d.toDateString(); }
+};
+
+// Перестраивает разделители дат в контейнере чата. getTs(el) должен вернуть
+// timestamp сообщения или falsy для служебных элементов (кнопки, подсказки).
+window.rebuildChatDateDividers = function(container, getTs) {
+    if (!container) return;
+    let prevKey = null;
+    Array.from(container.children).forEach(el => {
+        if (el.classList.contains('chat-date-divider')) { el.remove(); return; }
+        const ts = getTs(el);
+        if (!ts) return;
+        const key = window.chatDayKey(ts);
+        if (!key) return;
+        if (key !== prevKey) {
+            const div = document.createElement('div');
+            div.className = 'chat-date-divider';
+            div.textContent = window.formatChatDay(ts);
+            container.insertBefore(div, el);
+        }
+        prevKey = key;
+    });
+};
+
+// Разбор timestamp: ISO-строки и 'YYYY-MM-DD HH:MM:SS' (SQLite/MySQL)
+window.parseChatTs = function(value) {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value === 'number') return value;
+    const d = new Date(String(value).replace(' ', 'T'));
+    return isNaN(d) ? null : d.getTime();
+};
+
+// Спойлеры ||текст||: один делегированный обработчик на все чаты —
+// первый клик снимает размытие
+document.addEventListener('click', (e) => {
+    const sp = (e.target && e.target.closest) ? e.target.closest('.chat-spoiler') : null;
+    if (sp) sp.classList.add('chat-spoiler-revealed');
+});
+
 // ==================== ФОНОВЫЕ УВЕДОМЛЕНИЯ (Notification API) ====================
 window.showPageNotification = function(title, body) {
     try {

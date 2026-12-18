@@ -115,13 +115,17 @@ async function build() {
 
     // Каждая сборка — новая версия SW-кэша: клиенты получают событие updatefound
     // (тост «Доступна новая версия»), а старые кэши вычищаются в activate.
+    // Версию повышаем в ИСТОЧНИКЕ public/sw.js — иначе каждая сборка заново
+    // копирует исходную версию в dist и инкремент не накапливается.
+    const swSrc  = path.join(publicDir, 'sw.js');
     const swDist = path.join(distDir, 'sw.js');
-    if (fs.existsSync(swDist)) {
-        let sw = fs.readFileSync(swDist, 'utf8');
+    if (fs.existsSync(swSrc)) {
+        let sw = fs.readFileSync(swSrc, 'utf8');
         const m = sw.match(/CACHE_VERSION\s*=\s*'v(\d+)'/);
         if (m) {
             sw = sw.replace(/CACHE_VERSION\s*=\s*'v\d+'/, `CACHE_VERSION = 'v${Number(m[1]) + 1}'`);
-            fs.writeFileSync(swDist, sw);
+            fs.writeFileSync(swSrc, sw);
+            if (fs.existsSync(swDist)) fs.writeFileSync(swDist, sw);
         }
     }
 
@@ -139,11 +143,21 @@ async function build() {
     );
     html = html.replace(/\n?\s*<link rel="stylesheet" href="css\/shop\.css">/, '');
 
-    // Заменяем ВСЕ script-теги (от socket.io до local-game.js) на 2: socket.io + бандл
+    // Заменяем ВСЕ script-теги (от socket.io до local-game.js) на 2: socket.io + бандл.
+    // [^>]* в якоре — чтобы атрибуты вроде defer не ломали замену молча.
     html = html.replace(
-        /<script src="\/socket\.io\/socket\.io\.js"><\/script>[\s\S]*?<script src="js\/local-game\.js"><\/script>/,
-        `<script src="/socket.io/socket.io.js"></script>\n    <script src="/${bundleName}" defer></script>`
+        /<script src="\/socket\.io\/socket\.io\.js"[^>]*><\/script>[\s\S]*?<script src="js\/local-game\.js"><\/script>/,
+        `<script src="/socket.io/socket.io.js" defer></script>\n    <script src="/${bundleName}" defer></script>`
     );
+
+    // Предохранитель: если замена не сработала (изменилась разметка),
+    // сборка обязана упасть, а не выпустить страницу без бандла
+    if (!html.includes(`<script src="/${bundleName}"`)) {
+        throw new Error('index.html rewrite failed: bundle <script> tag not injected');
+    }
+    if (/<script src="(js|locales)\//.test(html)) {
+        throw new Error('index.html rewrite failed: legacy <script src="js|locales/…"> tags remain');
+    }
 
     fs.writeFileSync(path.join(distDir, 'index.html'), html);
 

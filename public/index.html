@@ -858,6 +858,7 @@
                 <div id="dmMessages" class="dm-messages"></div>
                 <div class="dm-input-row">
                     <input type="text" id="dmInput" class="metro-input mb-0" maxlength="500" data-i18n="dm_ph_message" placeholder="Write a message..." autocomplete="off">
+                    <span id="dmCharCounter" class="dm-char-counter hidden"></span>
                     <button type="button" id="dmSendBtn" class="metro-btn primary" data-i18n="dm_send">→</button>
                 </div>
             </div>
@@ -916,7 +917,7 @@
 
     <div id="a11y-announce" aria-live="polite" aria-atomic="true" class="sr-only"></div>
     <div id="a11y-status" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
-    <script src="/socket.io/socket.io.js"></script>
+    <script src="/socket.io/socket.io.js" defer></script>
     <script src="locales/ru.js"></script>
     <script src="locales/en.js"></script>
     <script src="js/utils.js"></script>

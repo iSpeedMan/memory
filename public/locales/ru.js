@@ -88,6 +88,8 @@
         invited_friend: "Зовём: ", dm_title: "личные сообщения", dm_ph_message: "Написать сообщение...",
         dm_send: "→", dm_empty: "Начните разговор", dm_too_fast: "Не так быстро!",
         dm_load_more: "Загрузить ещё", h2h_label: "Личные встречи",
+        typing_label: "печатает…", date_today: "Сегодня", date_yesterday: "Вчера",
+        dm_read_title: "Прочитано", dm_sent_title: "Отправлено",
         pregame_vs: "VS", pregame_get_ready: "Готовьтесь!",
         info_btn_title: "Объявления", info_modal_title: "объявления", info_empty: "Нет объявлений",
         admin_info_label: "Объявление для игроков:", admin_info_save: "Опубликовать", admin_info_saved: "Опубликовано! ✅",

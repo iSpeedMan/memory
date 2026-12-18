@@ -2,15 +2,30 @@
 window.knownUsers = [];
 
 window.renderChatText = function(text) {
-    let safe = window.escHtml(text);
+    // Спойлеры разбираем первыми, чтобы ссылка внутри спойлера
+    // не ломала разметку (внутри спойлера остаётся просто текст)
+    const segments = String(text).split(/(\|\|[\s\S]*?\|\|)/g);
     const known = window.knownUsers;
-    if (known && known.length > 0) {
-        safe = safe.replace(/@([\w-]{1,32})/g, (m, name) => {
-            const isKnown = known.some(u => u.toLowerCase() === name.toLowerCase());
-            return isKnown ? `<span class="chat-mention">${m}</span>` : m;
+    return segments.map(seg => {
+        if (/^\|\|[\s\S]*\|\|$/.test(seg)) {
+            return `<span class="chat-spoiler">${window.escHtml(seg.slice(2, -2))}</span>`;
+        }
+        let safe = window.escHtml(seg);
+        if (known && known.length > 0) {
+            safe = safe.replace(/@([\w-]{1,32})/g, (m, name) => {
+                const isKnown = known.some(u => u.toLowerCase() === name.toLowerCase());
+                return isKnown ? `<span class="chat-mention">${m}</span>` : m;
+            });
+        }
+        // Кликабельные ссылки (текст уже экранирован — кавычек/скобок вида <>"' нет)
+        safe = safe.replace(/https?:\/\/[^\s]+/gi, (m) => {
+            let url = m, trail = '';
+            const tail = url.match(/[.,;:!?)\]]+$/);
+            if (tail) { trail = tail[0]; url = url.slice(0, -trail.length); }
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="chat-link">${url}</a>${trail}`;
         });
-    }
-    return safe;
+        return safe;
+    }).join('');
 };
 
 window.setupMentionInput = function(inputEl) {
@@ -94,6 +109,7 @@ window.buildChatMsg = function(msg) {
         ? `<span class="chat-msg-title" style="${titleColor ? `color:${titleColor}` : ''}">${window.escHtml(msg.titleLabel)}</span>`
         : '';
     el.innerHTML = `<button class="chat-profile-btn" data-username="${window.escHtml(msg.username || '')}" title="${window.t('view_profile') || 'Profile'}"><span class="chat-msg-avatar ${frameClass}">${window.escHtml(msg.avatar || '😶')}</span><span class="chat-msg-name" style="${nameColor ? `color:${nameColor}` : ''}">${window.escHtml(msg.username || '')}${titleHtml}</span></button><span class="chat-msg-text">${replyHtml}<span class="chat-msg-body">${window.renderChatText(msg.text || '')}${editedTag}</span></span>${actionsHtml}`;
+    el.dataset.ts = String(window.parseChatTs ? (window.parseChatTs(msg.ts) || '') : (msg.ts || ''));
     return el;
 };
 
@@ -188,13 +204,19 @@ window.setupChatDelegation = function(containerId) {
 };
 
 // ==================== LOBBY CHAT ====================
+// getTs для разделителей дат: только у сообщений есть dataset.ts
+function lobbyChatGetTs(el) {
+    return (el.dataset && el.dataset.ts) ? Number(el.dataset.ts) || window.parseChatTs(el.dataset.ts) : null;
+}
+
 function addLobbyChatMessage(msg) {
     const container = document.getElementById('lobbyChatMessages');
     if (!container) return;
     const el = window.buildChatMsg(msg);
     container.appendChild(el);
-    container.scrollTop = container.scrollHeight;
     while (container.children.length > 30) container.removeChild(container.firstChild);
+    window.rebuildChatDateDividers(container, lobbyChatGetTs);
+    container.scrollTop = container.scrollHeight;
 }
 
 // ==================== LOBBY CHAT UNREAD ====================
@@ -272,6 +294,12 @@ updateLobbyChatUnread();
 window.socket.on('chatMessage', (msg) => {
     if (!msg || typeof msg !== 'object') return;
     addLobbyChatMessage(msg); // копим последние 30 даже когда чат не виден
+    // Звук при упоминании @я (только чужие сообщения)
+    const self = (window.currentUsername || '').toLowerCase();
+    const isSelf = self && String(msg.username || '').toLowerCase() === self;
+    if (!isSelf && self && typeof msg.text === 'string' && msg.text.toLowerCase().includes('@' + self)) {
+        window.playMsgSound();
+    }
     if (isLobbyChatVisible()) {
         markLobbyChatRead(); // лента на автопрокрутке показывает последнее — прочитано
     } else {
@@ -325,14 +353,21 @@ function sendLobbyChat() {
     const replyTo = bar ? bar.get() : null;
     window.socket.emit('sendChat', replyTo ? { text, replyTo } : { text });
     input.value = '';
+    try { localStorage.removeItem(LOBBY_DRAFT_KEY); } catch (_) {}
     if (bar) bar.clear();
     markLobbyChatRead(); // ответил — значит прочитал
 }
 
 const lobbyChatSend = document.getElementById('lobbyChatSend');
 const lobbyChatInput = document.getElementById('lobbyChatInput');
+const LOBBY_DRAFT_KEY = 'mm_draft_lobby';
 if (lobbyChatSend) lobbyChatSend.onclick = sendLobbyChat;
 if (lobbyChatInput) {
+    // Черновик: недописанное сообщение переживает перезагрузку страницы
+    try { lobbyChatInput.value = localStorage.getItem(LOBBY_DRAFT_KEY) || ''; } catch (_) {}
+    lobbyChatInput.addEventListener('input', () => {
+        try { localStorage.setItem(LOBBY_DRAFT_KEY, lobbyChatInput.value); } catch (_) {}
+    });
     lobbyChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendLobbyChat(); });
     lobbyChatInput.addEventListener('focus', markLobbyChatRead);
     window.setupMentionInput(lobbyChatInput);

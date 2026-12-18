@@ -62,11 +62,21 @@ function getHistory(userId1, userId2, limit, callback, beforeId) {
     );
 }
 
+// Возвращает список id, которые были переведены в «прочитано» —
+// sender'у отправляется событие dmRead (галочки ✓✓ на его сообщениях)
 function markRead(readerId, senderId, callback) {
-    db.run(
-        `UPDATE direct_messages SET is_read = 1 WHERE receiver_id = ? AND sender_id = ? AND is_read = 0`,
+    db.all(
+        `SELECT id FROM direct_messages WHERE receiver_id = ? AND sender_id = ? AND is_read = 0`,
         [readerId, senderId],
-        (err) => { if (callback) callback(err); }
+        (err, rows) => {
+            const ids = (err ? [] : (rows || []).map(r => r.id));
+            if (err || !ids.length) { if (callback) callback(err, ids); return; }
+            db.run(
+                `UPDATE direct_messages SET is_read = 1 WHERE receiver_id = ? AND sender_id = ? AND is_read = 0`,
+                [readerId, senderId],
+                (err2) => { if (callback) callback(err2, ids); }
+            );
+        }
     );
 }
 

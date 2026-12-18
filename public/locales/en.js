@@ -88,6 +88,8 @@
         invited_friend: "Inviting: ", dm_title: "direct messages", dm_ph_message: "Write a message...",
         dm_send: "→", dm_empty: "Start a conversation", dm_too_fast: "Not so fast!",
         dm_load_more: "Load more", h2h_label: "Head-to-Head",
+        typing_label: "typing…", date_today: "Today", date_yesterday: "Yesterday",
+        dm_read_title: "Read", dm_sent_title: "Sent",
         pregame_vs: "VS", pregame_get_ready: "Get Ready!",
         info_btn_title: "Announcements", info_modal_title: "announcements", info_empty: "No announcements",
         admin_info_label: "Player announcement:", admin_info_save: "Publish", admin_info_saved: "Published! ✅",

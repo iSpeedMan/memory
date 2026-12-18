@@ -412,6 +412,18 @@ safeOn('gameReconnect', (data) => {
 
 // ==================== GAME CHAT ====================
 let gameChatOpen = false;
+const GAME_DRAFT_KEY = 'mm_draft_game';
+
+// «Печатает…» — не чаще раза в 2 секунды, только в активной игре
+let _lastGameTypingSent = 0;
+function sendGameTyping() {
+    const gs = document.getElementById('gameScreen');
+    if (!gs || gs.classList.contains('hidden')) return;
+    const now = Date.now();
+    if (now - _lastGameTypingSent < 2000) return;
+    _lastGameTypingSent = now;
+    window.socket.emit('chatTyping', {});
+}
 
 function addGameChatMessage(msg) {
     const container = document.getElementById('gameChatMessages');
@@ -423,9 +435,13 @@ function addGameChatMessage(msg) {
         d.innerHTML = `<span class="chat-msg-avatar">${window.escHtml(msg.avatar || '😶')}</span><span class="chat-msg-name">${window.escHtml(msg.username || '')}</span><span class="chat-msg-text">${window.escHtml(msg.text || '')}</span>`;
         return d;
     })();
+    if (!el.dataset.ts) el.dataset.ts = String(window.parseChatTs ? (window.parseChatTs(msg.ts) || '') : (msg.ts || ''));
     container.appendChild(el);
-    container.scrollTop = container.scrollHeight;
     while (container.children.length > 30) container.removeChild(container.firstChild);
+    if (typeof window.rebuildChatDateDividers === 'function') {
+        window.rebuildChatDateDividers(container, (c) => (c.dataset && c.dataset.ts) ? Number(c.dataset.ts) || window.parseChatTs(c.dataset.ts) : null);
+    }
+    container.scrollTop = container.scrollHeight;
 }
 
 const gameChatToggle = document.getElementById('gameChatToggle');
@@ -467,11 +483,18 @@ function sendGameChat() {
     const replyTo = bar ? bar.get() : null;
     window.socket.emit('sendChat', replyTo ? { text, replyTo } : { text });
     gameChatInput.value = '';
+    try { localStorage.removeItem(GAME_DRAFT_KEY); } catch (_) {}
     if (bar) bar.clear();
 }
 
 if (gameChatSend) gameChatSend.onclick = sendGameChat;
 if (gameChatInput) {
+    // Черновик игрового чата
+    try { gameChatInput.value = localStorage.getItem(GAME_DRAFT_KEY) || ''; } catch (_) {}
+    gameChatInput.addEventListener('input', () => {
+        try { localStorage.setItem(GAME_DRAFT_KEY, gameChatInput.value); } catch (_) {}
+        sendGameTyping();
+    });
     gameChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendGameChat(); });
     if (typeof window.setupMentionInput === 'function') window.setupMentionInput(gameChatInput);
 }
@@ -481,7 +504,21 @@ if (typeof window.setupChatDelegation === 'function') window.setupChatDelegation
     if (gameChatBox && typeof window.setupReplyBar === 'function') {
         gameChatBox._replyBar = window.setupReplyBar(gameChatInput);
     }
+    // «Печатает…» в игровом чате: элемент сразу после ленты сообщений
+    if (gameChatBox && typeof window.createTypingIndicator === 'function') {
+        window._gameTyping = window.createTypingIndicator();
+        gameChatBox.insertAdjacentElement('afterend', window._gameTyping.el);
+    }
 }
+
+// Кому показываем «печатает…» в игровом чате
+safeOn('chatTyping', (data) => {
+    if (!data || typeof data !== 'object') return;
+    const gameScreen = document.getElementById('gameScreen');
+    if (!gameScreen || gameScreen.classList.contains('hidden')) return;
+    if (String(data.username || '') === String(window.currentUsername || '')) return;
+    if (window._gameTyping) window._gameTyping.show(data.username);
+});
 
 safeOn('chatMessage', (msg) => {
     if (!msg || typeof msg !== 'object') return;

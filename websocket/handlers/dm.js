@@ -87,7 +87,10 @@ function setupDmHandlers(socket, session) {
                     ...(cosmeticsByUser.get(Number(message.senderId)) || {}),
                 }));
                 socket.emit('dmHistory', { friendId, messages: decorated, older: beforeId > 0, hasMore: !!hasMore });
-                if (!beforeId) markRead(session.userId, friendId, () => {});
+                if (!beforeId) markRead(session.userId, friendId, (err, ids) => {
+                    // Открыл переписку — автору сообщений летят галочки «прочитано»
+                    if (!err && ids && ids.length) emitToUser(friendId, 'dmRead', { by: session.userId, ids });
+                });
             }, beforeId || undefined);
         });
     });
@@ -97,7 +100,21 @@ function setupDmHandlers(socket, session) {
         if (!data || typeof data !== 'object') return;
         const friendId = parseInt(data.friendId, 10);
         if (!friendId || isNaN(friendId)) return;
-        markRead(session.userId, friendId, () => {});
+        markRead(session.userId, friendId, (err, ids) => {
+            if (!err && ids && ids.length) emitToUser(friendId, 'dmRead', { by: session.userId, ids });
+        });
+    });
+
+    // Индикатор набора текста: ретранслируем только другу (валидация дружбы)
+    socket.on('dmTyping', async (data) => {
+        if (!(await wsRateLimit(session.userId, 'dmTyping', 4, 3000))) return;
+        if (!data || typeof data !== 'object') return;
+        const friendId = parseInt(data.friendId, 10);
+        if (!friendId || isNaN(friendId)) return;
+        checkFriends(session.userId, friendId, (ok) => {
+            if (!ok) return;
+            emitToUser(friendId, 'dmTyping', { from: session.userId, name: session.username });
+        });
     });
 
     socket.on('editDm', async (data) => {
