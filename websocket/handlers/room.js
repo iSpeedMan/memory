@@ -128,7 +128,7 @@ function handleCreateBotRoom(io, socket) {
                         { id: 'bot_cpu', name: `${i18n.t('bot_' + difficulty, lang)} ${BOT_AVATARS[difficulty]}`, avatar: BOT_AVATARS[difficulty], isBot: true, score: 0 }
                     ],
                     deck, openedCards: [], matchedPairs: [],
-                    turnIndex: 0, cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
+                    turnIndex: Math.floor(Math.random() * 2), cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
                 };
                 if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
                 botTracker.markCreated(userId);
@@ -147,10 +147,15 @@ function handleCreateBotRoom(io, socket) {
                     getPlayerStats(userId, (humanStats) => {
                         socket.emit('gameStart', {
                             room: cleanRoomData(newRoom),
-                            turn: userId,
+                            turn: newRoom.players[newRoom.turnIndex].id,
+                            dice: true,
                             playerStats: { [userId]: humanStats, bot_cpu: { total: 0, wins: 0, winRate: 0 } },
                             hintSettings: hintSettings.get()
                         });
+                        // Если бот ходит первым — запускаем его первый ход
+                        if (newRoom.turnIndex === 1) {
+                            require('../../services/gameLogic').scheduleBotTurn(io, roomId, 2600);
+                        }
                         coinsService.checkAndAwardDailyBonus(userId, io);
                     });
                 });
@@ -180,6 +185,8 @@ function handleJoinRoom(io, socket) {
             if (creatorSocket) creatorSocket.leave('lobby');
             const p1Id = room.players[0].id;
             const p2Id = room.players[1].id;
+            // Кубик: первый ходящий выбирается случайно
+            room.turnIndex = Math.floor(Math.random() * 2);
             friendNotifier.setUserInGame(p1Id, true);
             friendNotifier.setUserInGame(p2Id, true);
             getPlayerGameCosmetics(p1Id, (_, p1Cosm) => {
@@ -195,7 +202,8 @@ function handleJoinRoom(io, socket) {
                         getPlayerStats(p2Id, (p2Stats) => {
                             io.to(roomId).emit('gameStart', {
                                 room: cleanRoomData(room),
-                                turn: p1Id,
+                                turn: room.players[room.turnIndex].id,
+                                dice: true,
                                 playerStats: { [p1Id]: p1Stats, [p2Id]: p2Stats },
                                 hintSettings: hintSettings.get()
                             });

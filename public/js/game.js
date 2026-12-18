@@ -660,6 +660,51 @@ safeOn('chatMessageEdited', (data) => {
     });
 });
 
+// ==================== КУБИК ПЕРВОГО ХОДА ====================
+// Сервер случайно выбирает первого ходящего и присылает dice: true.
+// Анимация «броска» всегда приземляется на реального первого игрока из data.turn.
+let _diceTimers = [];
+function showFirstTurnDice(data) {
+    _diceTimers.forEach(clearTimeout);
+    _diceTimers = [];
+    const old = document.getElementById('firstTurnDice');
+    if (old) old.remove();
+
+    const first = (data.room.players || []).find(p => String(p.id) === String(data.turn));
+    const avatar = first ? (first.avatar || '😶') : '😶';
+    const name = first ? (first.name || '?') : '?';
+    const text = window.t('dice_first_turn').replace('{name}', `${avatar} ${name}`);
+
+    // Основной путь: кубик встроен в pre-game VS-экран
+    const overlay = document.getElementById('preGameOverlay');
+    const slot = document.getElementById('preGameDice');
+    if (overlay && slot && !overlay.classList.contains('hidden')) {
+        slot.classList.remove('landed');
+        const resultEl = document.getElementById('preGameDiceResult');
+        if (resultEl) resultEl.textContent = text;
+        _diceTimers.push(setTimeout(() => slot.classList.add('landed'), 1150));
+        return;
+    }
+
+    // Fallback: автономный оверлей (если pre-game экран не показан)
+    const el = document.createElement('div');
+    el.id = 'firstTurnDice';
+    el.className = 'first-turn-dice';
+    el.innerHTML = `<div class="dice-emoji">🎲</div><div class="dice-result"></div>`;
+    document.body.appendChild(el);
+    const resultEl = el.querySelector('.dice-result');
+    resultEl.textContent = text;
+
+    requestAnimationFrame(() => el.classList.add('visible'));
+    _diceTimers.push(setTimeout(() => {
+        el.classList.add('landed');
+        _diceTimers.push(setTimeout(() => {
+            el.classList.remove('visible');
+            _diceTimers.push(setTimeout(() => el.remove(), 450));
+        }, 1700));
+    }, 1150));
+}
+
 // ==================== GAME ====================
 window.startGameLogic = function(data) {
     // A rematch starts through the same gameStart event as a normal game.
@@ -709,6 +754,8 @@ window.startGameLogic = function(data) {
     initDomCache();
     initBoard();
     updateGameStatus(data.room, data.turn);
+    // Кубик: кто ходит первым (только на свежих стартах, не на rejoin и не у зрителей)
+    if (data.dice) showFirstTurnDice(data);
     // Reset chat
     window.modalPop('gameChat');
     gameChatOpen = false;
@@ -915,9 +962,11 @@ safeOn('gameOver', (data) => {
 
     const modal = document.getElementById('gameOverModal');
     const content = modal?.querySelector('.game-over-content');
+    const winner = p1.score > (p2?.score ?? -1) ? p1 : (p2 && p2.score > p1.score ? p2 : null);
+
     if (content) {
-        content.classList.remove('win', 'lose', 'draw');
-        content.classList.add(isWin ? 'win' : (isLose ? 'lose' : 'draw'));
+        content.classList.remove('win', 'lose', 'draw', 'spectate');
+        content.classList.add(amISpectator ? 'spectate' : (isWin ? 'win' : (isLose ? 'lose' : 'draw')));
     }
 
     const iconEl = document.getElementById('gameOverIcon');
@@ -926,12 +975,22 @@ safeOn('gameOver', (data) => {
     const resultEl = document.getElementById('gameOverResult');
     const scoresEl = document.getElementById('gameOverScores');
 
-    if (iconEl) iconEl.textContent = isWin ? '🏆' : (isLose ? '💔' : '🤝');
-    if (titleEl) titleEl.textContent = window.t(isWin ? 'game_over_win_title' : (isLose ? 'game_over_lose_title' : 'game_over_draw_title'));
-    if (subtitleEl) subtitleEl.textContent = window.t(isWin ? 'game_over_win_sub' : (isLose ? 'game_over_lose_sub' : 'game_over_draw_sub'));
-    if (resultEl) {
-        const winner = p1.score > (p2?.score ?? -1) ? p1 : (p2 && p2.score > p1.score ? p2 : null);
-        resultEl.textContent = winner ? `${window.t('win')} ${winner.name}` : window.t('draw');
+    if (amISpectator) {
+        // Зритель не играл — нейтральный итог матча вместо «поражения»
+        if (iconEl) iconEl.textContent = '👀';
+        if (titleEl) titleEl.textContent = window.t('game_over_spectate_title');
+        if (subtitleEl) subtitleEl.textContent = winner
+            ? window.t('game_over_spectate_sub_win').replace('{name}', winner.name)
+            : window.t('game_over_spectate_sub_draw');
+        if (resultEl) resultEl.classList.add('hidden');
+    } else {
+        if (iconEl) iconEl.textContent = isWin ? '🏆' : (isLose ? '💔' : '🤝');
+        if (titleEl) titleEl.textContent = window.t(isWin ? 'game_over_win_title' : (isLose ? 'game_over_lose_title' : 'game_over_draw_title'));
+        if (subtitleEl) subtitleEl.textContent = window.t(isWin ? 'game_over_win_sub' : (isLose ? 'game_over_lose_sub' : 'game_over_draw_sub'));
+        if (resultEl) {
+            resultEl.classList.remove('hidden');
+            resultEl.textContent = winner ? `${window.t('win')} ${winner.name}` : window.t('draw');
+        }
     }
     if (scoresEl) {
         // Свежие серии после матча (сервер считает их до отправки gameOver)

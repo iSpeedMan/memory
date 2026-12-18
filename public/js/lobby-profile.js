@@ -329,14 +329,18 @@ function showPreGameOverlay(data) {
         g('preGameP2Streak').classList.toggle('hidden', p2Streak < 2);
     }
     overlay.classList.remove('hidden');
+    // Кубик не нужен, если это не свежий старт (без dice-флага)
+    if (g('preGameDice')) g('preGameDice').classList.toggle('hidden', !(data && data.dice));
     requestAnimationFrame(() => overlay.classList.add('pre-game-active'));
+    // С кубиком экран живёт дольше: бросок + результат (~3.4с), без — как раньше
+    const showMs = data && data.dice ? 3400 : 1500;
     setTimeout(() => {
         overlay.classList.add('pre-game-hiding');
         setTimeout(() => {
             overlay.classList.add('hidden');
             overlay.classList.remove('pre-game-active', 'pre-game-hiding');
         }, 500);
-    }, 1500);
+    }, showMs);
 }
 
 window.socket.on('gameStart', (data) => {

@@ -138,6 +138,9 @@ function closeRoom(io, roomId, reason = 'opponent_left') {
         if (room) {
             room.players.filter(p => !p.isBot).forEach(p => {
                 friendNotifier.setUserInGame(p.id, false);
+                // Комната закрыта — запись ребджойна больше не нужна,
+                // иначе отключившийся игрок останется заблокирован для новых игр
+                clearRejoinTimer(p.id);
             });
         }
     }

@@ -75,6 +75,8 @@
         file_zone_hint: "Drag & drop or click to choose", file_zone_btn: "Choose files",
         game_over_win_title: "victory!", game_over_lose_title: "defeat", game_over_draw_title: "draw",
         game_over_win_sub: "Keep it up! 🔥", game_over_lose_sub: "Don't give up, try again!", game_over_draw_sub: "Well played, both! 🤝",
+        dice_first_turn: "First turn: {name}",
+        game_over_spectate_title: "game over", game_over_spectate_sub_win: "{name} won the game", game_over_spectate_sub_draw: "It's a draw — nobody won",
         lbl_category: "Category:", bot_easy: "Bot Rookie", bot_medium: "Bot", bot_hard: "Bot Expert", bot_grandmaster: "Bot Master",
         tab_friends: "👥", friends_title: "friends", ph_friend_username: "Username",
         friend_request_sent: "Friend request sent!", friend_request_received_short: "wants to be your friend",

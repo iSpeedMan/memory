@@ -2434,6 +2434,70 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     color: var(--metro-text);
 }
 
+/* Spectate state — зритель смотрел матч: нейтральный итог вместо победы/поражения */
+.game-over-content.spectate .game-over-title {
+    color: var(--accent-purple);
+    text-shadow: 0 0 30px rgba(124, 92, 191, 0.5), 0 0 60px rgba(124, 92, 191, 0.25);
+}
+.game-over-content.spectate::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 50% 0%, rgba(124, 92, 191, 0.12) 0%, transparent 70%);
+    pointer-events: none;
+}
+.game-over-content.spectate .game-over-result { display: none; }
+
+/* ==================== КУБИК ПЕРВОГО ХОДА ==================== */
+.first-turn-dice {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    background: rgba(20, 20, 20, 0.92);
+    border: 1px solid var(--metro-surface-hover, #333);
+    padding: 26px 36px;
+    border-radius: 8px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .55);
+    z-index: 1600;
+    opacity: 0;
+    transition: opacity .25s ease;
+    pointer-events: none;
+}
+.first-turn-dice.visible { opacity: 1; }
+.first-turn-dice .dice-emoji {
+    font-size: 3.4rem;
+    line-height: 1;
+    animation: diceShake .36s ease-in-out 3;
+}
+.first-turn-dice.landed .dice-emoji {
+    animation: diceLand .3s ease-out both;
+}
+@keyframes diceShake {
+    0%   { transform: rotate(0) translateY(0); }
+    25%  { transform: rotate(-18deg) translateY(-8px); }
+    50%  { transform: rotate(14deg) translateY(0); }
+    75%  { transform: rotate(-10deg) translateY(-5px); }
+    100% { transform: rotate(0) translateY(0); }
+}
+@keyframes diceLand {
+    0%   { transform: scale(1.35) rotate(10deg); }
+    100% { transform: scale(1) rotate(0); }
+}
+.first-turn-dice .dice-result {
+    font-size: 1.05rem;
+    color: var(--metro-text);
+    text-align: center;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity .3s ease, transform .3s ease;
+}
+.first-turn-dice.landed .dice-result { opacity: 1; transform: none; }
+
 /* Confetti */
 .confetti-container {
     position: absolute;
@@ -3047,6 +3111,31 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     to { transform: scale(1.1); text-shadow: 0 0 30px rgba(124,92,191,.9); }
 }
 .pre-game-ready { font-size: .8rem; color: var(--text-dim, #888); letter-spacing: .12em; text-transform: uppercase; }
+
+/* Кубик первого хода, встроенный в pre-game экран.
+   Анимации стартуют при показе оверлея (display:none их сбрасывает) */
+.pre-game-dice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    animation: pgSlideIn .4s .15s ease both;
+}
+.pre-game-dice.hidden { display: none; }
+.pre-game-dice .dice-emoji {
+    font-size: 3rem;
+    line-height: 1;
+    animation: diceShake .36s ease-in-out 3;
+}
+.pre-game-dice.landed .dice-emoji { animation: diceLand .3s ease-out both; }
+.pre-game-dice .dice-result {
+    font-size: .95rem;
+    color: var(--metro-text, #fff);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity .3s ease, transform .3s ease;
+}
+.pre-game-dice.landed .dice-result { opacity: 1; transform: none; }
 
 /* ==================== CHAT ENHANCEMENTS ==================== */
 .chat-profile-btn {

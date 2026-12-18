@@ -345,4 +345,4 @@ function clearThrottleInterval() {
     }
 }
 
-module.exports = { processCardFlip, finishGame, throttleCardClick, clearThrottleInterval };
+module.exports = { processCardFlip, finishGame, throttleCardClick, clearThrottleInterval, scheduleBotTurn };

@@ -75,6 +75,8 @@
         file_zone_hint: "Перетащите или нажмите для выбора", file_zone_btn: "Выбрать файлы",
         game_over_win_title: "победа!", game_over_lose_title: "поражение", game_over_draw_title: "ничья",
         game_over_win_sub: "Так держать! 🔥", game_over_lose_sub: "Не унывай, попробуй снова!", game_over_draw_sub: "Вы оба молодцы! 🤝",
+        dice_first_turn: "Первый ход: {name}",
+        game_over_spectate_title: "игра окончена", game_over_spectate_sub_win: "Победил {name}", game_over_spectate_sub_draw: "Ничья — никто не победил",
         lbl_category: "Категория:", bot_easy: "Бот Новичок", bot_medium: "Бот", bot_hard: "Бот Эксперт", bot_grandmaster: "Бот Мастер",
         tab_friends: "👥", friends_title: "друзья", ph_friend_username: "Имя пользователя",
         friend_request_sent: "Запрос отправлен!", friend_request_received_short: "хочет дружить с вами",

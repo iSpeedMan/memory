@@ -110,7 +110,7 @@ async function startRematchGame(io, rd) {
             { id: p2Id, name: p2Name, avatar: p2Avatar, socketId: null, score: 0 }
         ],
         deck, openedCards: [], matchedPairs: [],
-        turnIndex: 0, cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
+        turnIndex: Math.floor(Math.random() * 2), cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
     };
     if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
 
@@ -146,7 +146,8 @@ async function startRematchGame(io, rd) {
         getPlayerStats(p2Id, (p2Stats) => {
             io.to(newRoomId).emit('gameStart', {
                 room: cleanRoomData(newRoom),
-                turn: p1Id,
+                turn: newRoom.players[newRoom.turnIndex].id,
+                dice: true,
                 playerStats: { [p1Id]: p1Stats, [p2Id]: p2Stats },
                 hintSettings: hintSettingsSvc.get()
             });
