@@ -466,16 +466,37 @@ const options = {
                     tags: ['Friends'],
                     summary: 'Входящие запросы в друзья',
                     responses: {
-                        200: { description: 'Список запросов', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, from_username: { type: 'string' }, from_avatar: { type: 'string' } } } } } } },
+                        200: { description: 'Список запросов', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, requester_name: { type: 'string' }, requester_avatar: { type: 'string' } } } } } } },
                     },
                 },
             },
 
-            '/friends/request/{userId}': {
+            '/friends/requests/outgoing': {
+                get: {
+                    tags: ['Friends'],
+                    summary: 'Исходящие запросы в друзья',
+                    responses: {
+                        200: { description: 'Список исходящих запросов', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, addressee_id: { type: 'integer' }, addressee_name: { type: 'string' }, addressee_avatar: { type: 'string' } } } } } } },
+                    },
+                },
+            },
+
+            '/friends/request': {
                 post: {
                     tags: ['Friends'],
-                    summary: 'Отправить запрос в друзья',
-                    parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'integer' } }],
+                    summary: 'Отправить запрос в друзья по имени пользователя',
+                    requestBody: {
+                        required: true,
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    required: ['username'],
+                                    properties: { username: { type: 'string', maxLength: 32 } },
+                                },
+                            },
+                        },
+                    },
                     responses: {
                         200: { description: 'Запрос отправлен', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },
                         400: { description: 'Ошибка', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
@@ -483,24 +504,62 @@ const options = {
                 },
             },
 
-            '/friends/accept/{userId}': {
+            '/friends/accept/{requestId}': {
                 post: {
                     tags: ['Friends'],
-                    summary: 'Принять запрос в друзья',
-                    parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'integer' } }],
+                    summary: 'Принять входящий запрос в друзья',
+                    parameters: [{ name: 'requestId', in: 'path', required: true, schema: { type: 'integer' } }],
                     responses: {
                         200: { description: 'Дружба подтверждена', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },
                     },
                 },
             },
 
-            '/friends/remove/{userId}': {
+            '/friends/decline/{requestId}': {
+                post: {
+                    tags: ['Friends'],
+                    summary: 'Отклонить входящий запрос в друзья',
+                    parameters: [{ name: 'requestId', in: 'path', required: true, schema: { type: 'integer' } }],
+                    responses: {
+                        200: { description: 'Запрос отклонён', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },
+                    },
+                },
+            },
+
+            '/friends/{friendId}': {
                 delete: {
                     tags: ['Friends'],
-                    summary: 'Удалить друга или отклонить запрос',
-                    parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'integer' } }],
+                    summary: 'Удалить друга',
+                    parameters: [{ name: 'friendId', in: 'path', required: true, schema: { type: 'integer' } }],
                     responses: {
                         200: { description: 'Удалено', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },
+                    },
+                },
+            },
+
+            '/friends/gift': {
+                post: {
+                    tags: ['Friends'],
+                    summary: 'Подарить монеты другу (1–1000 MC, только принятая дружба)',
+                    requestBody: {
+                        required: true,
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    required: ['friendId', 'amount'],
+                                    properties: {
+                                        friendId: { type: 'integer' },
+                                        amount: { type: 'integer', minimum: 1, maximum: 1000 },
+                                        message: { type: 'string', maxLength: 100 },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    responses: {
+                        200: { description: 'Подарок отправлен (в ответе остаток монет отправителя)', content: { 'application/json': { schema: { type: 'object', properties: { success: { type: 'boolean' }, coins: { type: 'integer' } } } } } },
+                        400: { description: 'Ошибка (не друзья, неверная сумма, не хватает монет)', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
                     },
                 },
             },

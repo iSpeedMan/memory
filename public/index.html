@@ -181,12 +181,6 @@
     <!-- GAME SCREEN -->
     <div id="gameScreen" class="screen hidden" role="main" aria-label="Game board" data-i18n="game_board_aria" data-i18n-attr="aria-label">
         <div class="metro-game-layout">
-            <div id="comboContainer" class="combo-container">
-                <div id="comboPopup" class="combo-popup">
-                    <span class="combo-label" data-i18n="combo_label">COMBO</span>
-                    <span id="comboMultiplier" class="combo-multiplier">×2</span>
-                </div>
-            </div>
             <div id="scoreFloatContainer" class="score-float-container"></div>
             <div class="metro-status-bar">
                 <div class="metro-player-tile" id="p1Display">
@@ -218,6 +212,12 @@
                 </div>
             </div>
             
+            <div id="comboContainer" class="combo-container">
+                <div id="comboPopup" class="combo-popup">
+                    <span class="combo-label" data-i18n="combo_label">COMBO</span>
+                    <span id="comboMultiplier" class="combo-multiplier">×2</span>
+                </div>
+            </div>
             <div id="reconnectOverlay" class="metro-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reconnectMsg">
                 <div class="game-over-content reconnect-content">
                     <div id="reconnectIcon" class="game-over-icon reconnect-icon">⏳</div>
@@ -820,7 +820,7 @@
                 </div>
                 <button type="button" id="startLocalGameBtn" class="metro-btn primary w-100" data-i18n="start_local_game">▶ Start Game</button>
             </div>
-            <button type="button" id="closeStartGameBtn" class="metro-btn secondary w-100 mt-s" aria-label="Close" data-i18n="btn_close" data-i18n-attr="aria-label">Close</button>
+            <button type="button" id="closeStartGameBtn" class="metro-btn secondary w-100 mt-s" data-i18n="btn_close">Close</button>
         </div>
     </div>
 

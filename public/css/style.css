@@ -985,33 +985,35 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
 
 
 /* ====================== COMBO ANIMATION ====================== */
+/* Зона комбо — обычный поток между статус-баром и доской: фиксированная высота,
+   поэтому появление бейджа не сдвигает layout и никогда не перекрывает карты. */
 .combo-container {
-    position: absolute;
-    top: 80px;
-    left: 0;
-    width: 100%;
-    pointer-events: none;
-    z-index: var(--z-dropdown);
+    flex: 0 0 auto;
+    height: 48px;
+    margin: 0 0 2px;
     display: flex;
     align-items: center;
     justify-content: center;
+    pointer-events: none;
+    position: relative;
+    overflow: hidden;
 }
 
 .combo-popup {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    gap: 2px;
-    padding: 10px 22px;
-    border-radius: 14px;
+    gap: 12px;
+    min-height: 40px;
+    padding: 4px 18px 4px 14px;
+    border-left: 5px solid rgba(255,255,255,0.55);
     font-weight: 800;
     text-align: center;
-    border: 3px solid rgba(255,255,255,0.25);
-    transform: translateY(-100px) scale(0.7);
+    transform: translateY(-64px) scale(0.85);
     opacity: 0;
-    transition: transform 0.38s cubic-bezier(0.23, 1, 0.32, 1),
-                opacity 0.38s ease,
-                box-shadow 0.38s ease;
+    transition: transform 0.32s cubic-bezier(0.23, 1, 0.32, 1),
+                opacity 0.32s ease,
+                box-shadow 0.32s ease;
     will-change: transform, opacity;
 }
 .combo-popup.show {
@@ -1019,42 +1021,49 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     opacity: 1;
 }
 .combo-label {
-    font-size: 0.75rem;
-    letter-spacing: 0.25em;
-    opacity: 0.85;
+    font-size: 0.72rem;
+    letter-spacing: 0.24em;
+    opacity: 0.9;
     text-transform: uppercase;
+    white-space: nowrap;
 }
 .combo-multiplier {
-    font-size: 2.4rem;
+    font-size: 1.9rem;
     line-height: 1;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 6px rgba(0,0,0,0.35);
 }
 
+/* Цвет бейджа = уровень комбо */
 /* Level 1: ×1.5 — blue */
 .combo-popup.combo-level-1 {
     background: linear-gradient(135deg, #1ba1e2, #0063b1);
+    border-left-color: #6fd2ff;
     color: #fff;
-    box-shadow: 0 18px 50px rgba(27, 161, 226, 0.65);
+    box-shadow: 0 4px 18px rgba(27, 161, 226, 0.45);
 }
 /* Level 2: ×2 — green */
 .combo-popup.combo-level-2 {
     background: linear-gradient(135deg, #2ea84c, #186b2b);
+    border-left-color: #7ce899;
     color: #fff;
-    box-shadow: 0 18px 50px rgba(46, 168, 76, 0.65);
+    box-shadow: 0 4px 18px rgba(46, 168, 76, 0.45);
 }
 /* Level 3: ×2.5 — orange */
 .combo-popup.combo-level-3 {
     background: linear-gradient(135deg, #f09609, #c77200);
+    border-left-color: #ffc861;
     color: #fff;
-    box-shadow: 0 18px 50px rgba(240, 150, 9, 0.70);
+    box-shadow: 0 4px 18px rgba(240, 150, 9, 0.5);
     animation: comboShake 0.4s ease;
 }
 /* Level 4: ×3 — gold with glow */
 .combo-popup.combo-level-4 {
     background: linear-gradient(135deg, #ffd700, #b8860b);
+    border-left-color: #fff3b8;
     color: #1a0e00;
-    box-shadow: 0 0 30px rgba(255, 215, 0, 0.9), 0 18px 60px rgba(255, 200, 0, 0.6);
-    border-color: rgba(255,255,255,0.5);
+    box-shadow: 0 0 14px rgba(255, 215, 0, 0.55), 0 4px 18px rgba(255, 200, 0, 0.4);
     animation: comboBounce 0.5s cubic-bezier(0.23, 1, 0.32, 1);
 }
 @keyframes comboShake {
@@ -1069,13 +1078,9 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
     65%  { transform: translateY(0) scale(0.95); }
     100% { transform: translateY(0) scale(1); }
 }
-/* Bot variant overrides colour */
-.combo-popup.bot.combo-level-1,
-.combo-popup.bot.combo-level-2 {
-    background: linear-gradient(135deg, #f09609, #e07a00);
-    color: #fff;
-    box-shadow: 0 18px 50px rgba(240, 150, 9, 0.65);
-}
+/* Комбо бота: цвет уровня сохранён, ownership — оранжевая полоса и маркер */
+.combo-popup.bot { border-left-color: var(--accent-orange); }
+.combo-popup.bot .combo-label::before { content: '🤖 '; letter-spacing: 0; }
 
 /* ====================== SCORE FLOAT ====================== */
 .score-float-container {
@@ -1240,8 +1245,10 @@ body.theme-light .metro-checkbox input[type="checkbox"]:checked + .checkbox-cust
         font-size: 1rem;
     }
 
-    .combo-container { top: 140px; }
-    .combo-popup { padding: 3px; }
+    .combo-container { height: 42px; }
+    .combo-popup { min-height: 34px; padding: 3px 12px 3px 10px; gap: 8px; }
+    .combo-multiplier { font-size: 1.5rem; }
+    .combo-label { font-size: 0.6rem; letter-spacing: 0.18em; }
     .metro-user-bar div { padding: 5px; }
 
     .game-chat-panel { width: calc(100vw - 32px); right: 16px; bottom: 70px; }
@@ -4083,3 +4090,39 @@ body.theme-light .chat-spoiler.chat-spoiler-revealed { background: rgba(0, 0, 0,
     text-align: center;
 }
 .dm-service-note { font-style: italic; opacity: .9; }
+
+/* ==================== MOBILE CASCADE FIXES ====================
+   Часть переопределений из @media (max-width:600px) выше по файлу
+   перекрывалась базовыми правилами, объявленными позже (каскад).
+   Дублируем их здесь — теперь они применяются корректно. */
+@media (max-width: 600px) {
+    .game-chat-panel { width: calc(100vw - 32px); right: 16px; bottom: 70px; }
+    .achievement-toast { left: 12px; right: 12px; max-width: unset; bottom: 16px; }
+    .metro-tabs-scroll { gap: 4px; }
+    .game-over-content { padding: 28px 16px 24px; }
+    .game-over-icon { font-size: 3.5rem; }
+    .game-over-title { font-size: 2rem; }
+}
+
+/* Тач-устройства: инлайн-редактор чата не должен вызывать авто-зум iOS
+   (font-size < 16px триггерит зум) + комфортные тач-таргеты иконок */
+@media (pointer: coarse) {
+    .chat-edit-input { font-size: 16px; }
+    .metro-btn-icon {
+        min-width: 40px;
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 10px;
+    }
+}
+
+/* Без серой вспышки при тапах на тач-устройствах (Android/Chrome) */
+* { -webkit-tap-highlight-color: transparent; }
+
+/* Доска всегда остаётся квадратом: в ландшафте и на широких окнах
+   ширина ограничивается высотой обёртки через container query.
+   Фолбэк для старых браузеров — базовое width:100% сохраняется. */
+.board-wrapper { container-type: size; }
+.metro-board { width: min(100%, 100cqh); }

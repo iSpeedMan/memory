@@ -5,6 +5,7 @@ const coinsService = require('../services/coinsService');
 const dmService = require('../services/dmService');
 const { getLang } = require('../middleware/auth');
 const i18n = require('../public/js/i18n.js');
+const { awardAchievement, checkGiftCount, checkFriendCount } = require('../services/achievementService');
 
 function auth(req, res, next) {
     if (!req.session || !req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
@@ -64,6 +65,12 @@ router.post('/accept/:requestId', auth, (req, res) => {
             byUsername: req.session.username,
             byAvatar: req.session.avatar || '😶'
         });
+        // Социальные достижения: дружба появилась у ОБОИХ участников
+        const io = req.app.get('io');
+        awardAchievement(req.session.userId, 'first_friend', io);
+        awardAchievement(result.requesterId, 'first_friend', io);
+        checkFriendCount(req.session.userId, io);
+        checkFriendCount(result.requesterId, io);
         res.json({ success: true });
     });
 });
@@ -114,12 +121,17 @@ router.post('/gift', auth, (req, res) => {
             });
             notifyUser(req.session.userId, 'coinsUpdate', { coins: result.senderCoins, delta: -amount, reason: 'gift_out' });
             notifyUser(friendId, 'coinsUpdate', { coins: result.receiverCoins, delta: amount, reason: 'gift_in' });
+            // Социальные достижения: отправитель и получатель подарка
+            const io = req.app.get('io');
+            awardAchievement(req.session.userId, 'first_gift', io);
+            awardAchievement(friendId, 'pleasant_surprise', io);
             res.json({ success: true, coins: result.senderCoins });
             // Сервис-сообщение о подарке в личной переписке (персистентное).
             // Не критично для подарка: при ошибке просто пропускаем.
             // Callback dmService — одноаргументный: { error } | { success, messageId }.
             dmService.saveGiftNotice(req.session.userId, friendId, amount, message, (nRes) => {
                 if (!nRes || nRes.error || !nRes.messageId) return;
+                checkGiftCount(req.session.userId, io);
                 const notice = {
                     id: nRes.messageId,
                     senderId: req.session.userId,

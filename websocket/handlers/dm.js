@@ -3,8 +3,9 @@ const { areFriends: checkFriends } = require('../../services/friendsService');
 const { getHeadToHead } = require('../../services/gameHistory');
 const { wsRateLimit } = require('../../middleware/wsRateLimit');
 const { hit } = require('../../utils/rateStore');
-const { emitToUser } = require('../state/connections');
+const { emitToUser, getIo } = require('../state/connections');
 const { getPlayerGameCosmetics } = require('../../services/shopService');
+const { awardAchievement } = require('../../services/achievementService');
 const db = require('../../db');
 
 const DM_RATE_MS = 1000;
@@ -63,6 +64,8 @@ function setupDmHandlers(socket, session) {
                     };
                     socket.emit('dmSent', msg);
                     emitToUser(receiverId, 'dmMessage', msg);
+                    // Социальное достижение: первое личное сообщение другу
+                    awardAchievement(session.userId, 'pen_pal', getIo());
                 }, answer);
             });
         });

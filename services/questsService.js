@@ -1,6 +1,7 @@
 const db = require('../db');
 const { localDateString } = require('../utils/helpers');
 const logger = require('../utils/logger');
+const { awardAchievement } = require('./achievementService');
 
 // Ежедневные квесты. Дата — локальная (APP_TIMEZONE), смена календарного дня
 // создаёт новые строки (уникальный ключ user_id + quest_date + quest_key),
@@ -128,6 +129,8 @@ function claim(userId, questKey, io, callback) {
                 delta: result.reward,
                 reason: 'daily_quest_' + questKey
             });
+            // Социальное достижение: первая забранная награда за квест
+            awardAchievement(userId, 'quest_rookie', io);
         }
         callback(null, result);
     }).catch(err => {

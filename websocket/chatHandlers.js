@@ -4,6 +4,7 @@ const redis = require('../services/redis');
 const PROFANITY_WORDS = require('../config/profanity');
 const logger = require('../utils/logger');
 const { getPlayerGameCosmetics } = require('../services/shopService');
+const { awardAchievement } = require('../services/achievementService');
 
 const chatHistory = new Map();
 const CHAT_HISTORY_MAX = 20;
@@ -226,6 +227,8 @@ function setupChatHandlers(io, socket, session) {
             };
             addToChatHistory(targetRoom, msg);
             io.to(targetRoom).emit('chatMessage', msg);
+            // Социальное достижение: первое сообщение в общий чат лобби
+            if (targetRoom === 'lobby') awardAchievement(userId, 'chat_voice', io);
         } catch (e) {
             logger.error({ err: e }, 'sendChat error');
         }

@@ -7,6 +7,9 @@ const ALL_KEYS = [
     'no_hints_win', 'pvp_champion', 'centurion', 'small_board_ace',
     'draw_king', 'daily_devotee', 'big_win', 'winner',
     'daily_streak_25', 'daily_streak_50',
+    // Социальные достижения
+    'first_friend', 'friend_5', 'chat_voice', 'pen_pal',
+    'first_gift', 'generous_soul', 'pleasant_surprise', 'quest_rookie',
 ];
 
 const DEFAULTS = {
@@ -33,6 +36,15 @@ const DEFAULTS = {
     winner: 40,
     daily_streak_25: 200,
     daily_streak_50: 500,
+    // Социальные достижения
+    first_friend: 30,
+    friend_5: 100,
+    chat_voice: 20,
+    pen_pal: 20,
+    first_gift: 40,
+    generous_soul: 150,
+    pleasant_surprise: 30,
+    quest_rookie: 30,
 };
 
 const DB_KEYS = ALL_KEYS.map(k => `ach_reward_${k}`);

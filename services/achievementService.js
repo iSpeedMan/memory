@@ -26,6 +26,15 @@ const ACHIEVEMENTS = {
     'daily_streak_50': { icon: '🌟', name_ru: 'Легенда',            name_en: 'Legend',             desc_ru: '50 дней подряд ежедневного входа',        desc_en: '50-day login streak' },
     'unicode_explorer':{ icon: '🌐', name_ru: 'Исследователь',      name_en: 'Unicode Explorer',  desc_ru: 'Сыграйте в категории «Все эмодзи»',       desc_en: 'Play in Unicode category' },
     'local_player':    { icon: '🕹️', name_ru: 'Местный герой',      name_en: 'Local Hero',        desc_ru: 'Завершите первую локальную игру',         desc_en: 'Complete your first local game' },
+    // Социальные достижения: друзья, чат, ЛС, подарки, квесты
+    'first_friend':      { icon: '🤝', name_ru: 'Первая дружба',    name_en: 'First Friend',      desc_ru: 'Добавьте первого друга',                   desc_en: 'Add your first friend' },
+    'friend_5':          { icon: '👥', name_ru: 'Душа компании',    name_en: 'Social Butterfly',  desc_ru: 'Добавьте 5 друзей',                        desc_en: 'Add 5 friends' },
+    'chat_voice':        { icon: '💬', name_ru: 'Голос лобби',      name_en: 'Lobby Voice',       desc_ru: 'Отправьте сообщение в общий чат',          desc_en: 'Send a message in lobby chat' },
+    'pen_pal':           { icon: '✉️', name_ru: 'Переписка',        name_en: 'Pen Pal',           desc_ru: 'Отправьте личное сообщение другу',         desc_en: 'Send a DM to a friend' },
+    'first_gift':        { icon: '🎁', name_ru: 'Первый подарок',   name_en: 'First Gift',        desc_ru: 'Отправьте подарок другу',                  desc_en: 'Send a gift to a friend' },
+    'generous_soul':     { icon: '💝', name_ru: 'Щедрая душа',     name_en: 'Generous Soul',     desc_ru: 'Отправьте 5 подарков друзьям',             desc_en: 'Send 5 gifts to friends' },
+    'pleasant_surprise': { icon: '🎊', name_ru: 'Приятный сюрприз', name_en: 'Pleasant Surprise', desc_ru: 'Получите подарок от друга',                desc_en: 'Receive a gift from a friend' },
+    'quest_rookie':      { icon: '🎯', name_ru: 'Первые шаги',      name_en: 'Quest Rookie',      desc_ru: 'Заберите награду за первый квест',         desc_en: 'Claim your first quest reward' },
 };
 
 function getAll() { return ACHIEVEMENTS; }
@@ -85,6 +94,37 @@ function awardDailyAchievements(userId, streak, io) {
     if (streak >= 25) awards.push(awardAchievement(userId, 'daily_streak_25', io));
     if (streak >= 50) awards.push(awardAchievement(userId, 'daily_streak_50', io));
     return Promise.all(awards.filter(Boolean));
+}
+
+/**
+ * Счётчик подарков, отправленных пользователю (по сервис-сообщениям в ЛС).
+ * Вызывается ПОСЛЕ успешной вставки gift-заметки, чтобы текущий подарок
+ * уже попадал в COUNT. 5 подарков → generous_soul.
+ */
+function checkGiftCount(userId, io) {
+    db.get(
+        "SELECT COUNT(*) AS cnt FROM direct_messages WHERE sender_id = ? AND kind = 'gift'",
+        [userId],
+        (err, row) => {
+            if (err || !row) return;
+            if (Number(row.cnt) >= 5) awardAchievement(userId, 'generous_soul', io);
+        }
+    );
+}
+
+/**
+ * Счётчик принятых дружб (пользователь по обе стороны связи).
+ * Вызывается после acceptRequest. 5 друзей → friend_5.
+ */
+function checkFriendCount(userId, io) {
+    db.get(
+        "SELECT COUNT(*) AS cnt FROM friends WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)",
+        [userId, userId],
+        (err, row) => {
+            if (err || !row) return;
+            if (Number(row.cnt) >= 5) awardAchievement(userId, 'friend_5', io);
+        }
+    );
 }
 
 function getAllWithStatus(userId, callback) {
@@ -212,4 +252,4 @@ function checkAndAward(userId, gameData, io) {
     );
 }
 
-module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, checkAndAward, awardAchievement, awardDailyAchievements };
+module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, checkAndAward, awardAchievement, awardDailyAchievements, checkGiftCount, checkFriendCount };
