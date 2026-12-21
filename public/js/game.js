@@ -1003,10 +1003,20 @@ safeOn('gameOver', (data) => {
             const n = _gameStreaks[String(pid)] || 0;
             return n >= 2 ? ` <span class="player-streak" title="${window.escHtml(window.t ? window.t('streak_title') : 'Win streak')}">🔥${n}</span>` : '';
         };
+        // Дельта рейтинга (Elo) после матча: +24 зелёным / −18 красным.
+        // Зритель видит дельты обоих игроков.
+        const ratingBadge = (pid) => {
+            const r = data.ratings && data.ratings[String(pid)];
+            if (!r || typeof r.delta !== 'number' || !isFinite(r.delta)) return '';
+            const cls = r.delta > 0 ? 'rating-up' : (r.delta < 0 ? 'rating-down' : 'rating-zero');
+            const sign = r.delta > 0 ? '+' : '';
+            const tip = window.t ? window.t('rating_title') : 'Rating';
+            return ` <span class="rating-delta ${cls}" title="${window.escHtml(tip)}">${sign}${r.delta}</span>`;
+        };
         let html = '';
         if (p2) {
-            html += `<div class="score-row">${window.escHtml(p1.avatar||'😶')} <b>${window.escHtml(p1.name)}</b>${streakBadge(p1.id)} — <span class="score-num">${Number(p1.score)}</span></div>
-            <div class="score-row">${window.escHtml(p2.avatar||'😶')} <b>${window.escHtml(p2.name)}</b>${streakBadge(p2.id)} — <span class="score-num">${Number(p2.score)}</span></div>`;
+            html += `<div class="score-row">${window.escHtml(p1.avatar||'😶')} <b>${window.escHtml(p1.name)}</b>${streakBadge(p1.id)} — <span class="score-num">${Number(p1.score)}</span>${ratingBadge(p1.id)}</div>
+            <div class="score-row">${window.escHtml(p2.avatar||'😶')} <b>${window.escHtml(p2.name)}</b>${streakBadge(p2.id)} — <span class="score-num">${Number(p2.score)}</span>${ratingBadge(p2.id)}</div>`;
         }
         const labelCombo = window.t ? window.t('max_combo') : 'Max combo';
         const labelErrors = window.t ? window.t('errors_count') : 'Errors';
@@ -1053,6 +1063,14 @@ safeOn('gameOver', (data) => {
 
     if (gameChatPanel) gameChatPanel.classList.add('hidden');
     gameChatOpen = false;
+
+    // Свой новый рейтинг/лига — сразу в бейдж юзер-бара
+    if (!amISpectator && data.ratings) {
+        const mine = data.ratings[String(window.currentUserId)];
+        if (mine && typeof mine.new === 'number') {
+            window.updateMyLeagueBadge({ rating: mine.new, leagueKey: mine.leagueKey, leagueEmoji: mine.leagueEmoji });
+        }
+    }
 });
 
 safeOn('chatUnmuted', () => {

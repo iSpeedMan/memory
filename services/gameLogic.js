@@ -12,6 +12,7 @@ const coinsService = require('./coinsService');
 const hintSettings = require('./hintSettings');
 const rematchService = require('./rematchService');
 const friendNotifier = require('./friendNotifier');
+const ratingService = require('./ratingService');
 
 const BASE_POINTS = 2;
 const PROCESSING_SAFETY_MS = 2000;
@@ -299,7 +300,9 @@ function finishGame(io, room, roomId) {
     // Серия побед считается только в PvP. Обновление БД асинхронное, поэтому
     // emit gameOver И ВСю очистку комнаты выполняем в его callback — иначе
     // событие могло бы уйти в уже удалённую/очищенную комнату.
-    const sendGameOver = (streaks) => {
+    // Рейтинг (Elo) тоже только для PvP: считается до отправки gameOver,
+    // чтобы экран итогов сразу показал дельты (+24 / −18).
+    const sendGameOver = (streaks, ratings) => {
         const payload = {
             players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score })),
             failedFlips: room.failedFlips || 0,
@@ -309,6 +312,7 @@ function finishGame(io, room, roomId) {
             isBotMatch: !!room.isBotMatch
         };
         if (streaks) payload.streaks = streaks;
+        if (ratings) payload.ratings = ratings;
         io.to(roomId).emit('gameOver', payload);
         cleanChatHistory(roomId);
         // Освобождаем inGameUsers ДО удаления комнаты (пока есть доступ к players)
@@ -320,11 +324,15 @@ function finishGame(io, room, roomId) {
     };
     const fp1 = room.players[0], fp2 = room.players[1];
     if (fp1 && fp2 && fp1.id !== 'bot_cpu' && fp2.id !== 'bot_cpu') {
-        updateWinStreaks(fp1.id, fp1.score, fp2.id, fp2.score, (_err, streaks) => {
-            sendGameOver(streaks || {});
+        ratingService.applyMatch(fp1.id, fp1.score, fp2.id, fp2.score, (rErr, rRes) => {
+            if (rErr) logger.warn({ err: rErr }, 'rating applyMatch failed');
+            const ratings = (rRes && rRes.players) ? rRes.players : null;
+            updateWinStreaks(fp1.id, fp1.score, fp2.id, fp2.score, (_err, streaks) => {
+                sendGameOver(streaks || {}, ratings);
+            });
         });
     } else {
-        sendGameOver(null);
+        sendGameOver(null, null);
     }
 }
 

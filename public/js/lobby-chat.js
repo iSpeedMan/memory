@@ -506,6 +506,63 @@ function _markCurrentAnnouncementsSeen() {
     _saveSeenAnnouncementIds(ids);
 }
 
+// ==================== УВЕДОМЛЕНИЕ О ПРОШЕДШЕМ СБРОСЕ РЕЙТИНГА ====================
+// Сервер присылает дату последнего выполненного сброса (lastRatingReset в
+// /api/admin/announcements/public). Карточка живёт в info-модалке 7 дней
+// (потом пропадает сама), закрывается вручную по ✕; бейдж на #infoBtn горит,
+// пока уведомление не прочитано (открытие модалки гасит бейдж — как у анонсов).
+const RESET_NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const RESET_NOTICE_SEEN_LS = 'metro_reset_notice_seen';
+const RESET_NOTICE_DISMISSED_LS = 'metro_reset_notice_dismissed';
+let _lastRatingReset = null; // { id, executedAt }
+
+function _applyLastRatingReset(info) {
+    const executedAt = info ? Number(info.executedAt) : 0;
+    _lastRatingReset = executedAt > 0 ? { id: info.id, executedAt } : null;
+    _updateBadge();
+    _renderServerInfoContent();
+}
+
+// Видима: не старше 7 дней и не закрыта пользователем вручную
+function _resetNoticeVisible() {
+    if (!_lastRatingReset) return false;
+    if (Date.now() - _lastRatingReset.executedAt > RESET_NOTICE_TTL_MS) return false;
+    try {
+        if (localStorage.getItem(RESET_NOTICE_DISMISSED_LS) === String(_lastRatingReset.executedAt)) return false;
+    } catch (_) {}
+    return true;
+}
+
+function _isResetNoticeUnread() {
+    if (!_resetNoticeVisible()) return false;
+    try {
+        return localStorage.getItem(RESET_NOTICE_SEEN_LS) !== String(_lastRatingReset.executedAt);
+    } catch (_) {
+        return true;
+    }
+}
+
+function _markResetNoticeSeen() {
+    if (!_lastRatingReset) return;
+    try { localStorage.setItem(RESET_NOTICE_SEEN_LS, String(_lastRatingReset.executedAt)); } catch (_) {}
+}
+
+function _dismissResetNotice() {
+    if (!_lastRatingReset) return;
+    try { localStorage.setItem(RESET_NOTICE_DISMISSED_LS, String(_lastRatingReset.executedAt)); } catch (_) {}
+    _renderServerInfoContent();
+}
+
+function _resetNoticeHtml() {
+    if (!_resetNoticeVisible()) return '';
+    const when = new Date(_lastRatingReset.executedAt).toLocaleString();
+    return `<div class="reset-notice-card" id="resetNoticeCard">
+        <button type="button" class="reset-notice-close" id="resetNoticeClose" aria-label="✕" title="✕">✕</button>
+        <div class="reset-notice-title">♻️ ${window.escHtml(window.t('reset_notice_title'))}</div>
+        <div class="reset-notice-text">${window.escHtml(window.t('reset_notice_text').replace('{date}', when))}</div>
+    </div>`;
+}
+
 function closeServerInfoModal() {
     if (_serverInfoModal) _serverInfoModal.classList.add('hidden');
     window.modalPop('serverInfo');
@@ -656,6 +713,7 @@ function _updateBadge() {
     const questsActive = Array.isArray(_questsStatus) &&
         _questsStatus.some(q => !q.claimed && (q.done || (q.progress || 0) > 0));
     const announceUnread = _hasUnreadAnnouncements();
+    const resetUnread = _isResetNoticeUnread();
 
     if (dailyAvailable) {
         _infoBadge.textContent = '+' + _dailyStatus.todayReward;
@@ -663,7 +721,7 @@ function _updateBadge() {
     } else if (questsActive) {
         _infoBadge.textContent = '🎯';
         _infoBadge.classList.remove('hidden');
-    } else if (announceUnread) {
+    } else if (announceUnread || resetUnread) {
         _infoBadge.textContent = '';
         _infoBadge.classList.remove('hidden');
     } else {
@@ -681,7 +739,8 @@ function _hasUnreadAnnouncements() {
 
 function _renderServerInfoContent() {
     if (!_serverInfoContent) return;
-    let html = _dailyCardHtml(_dailyStatus) + _questsHtml(_questsStatus);
+    // Карточка о прошедшем сбросе — первой, над ежедневкой и квестами
+    let html = _resetNoticeHtml() + _dailyCardHtml(_dailyStatus) + _questsHtml(_questsStatus);
 
     const items = _currentAnnouncements;
     if (items.length) {
@@ -704,6 +763,10 @@ function _renderServerInfoContent() {
     }
 
     _serverInfoContent.innerHTML = html;
+
+    // Закрыть карточку о сбросе вручную (скрывается до следующего сброса)
+    const resetClose = document.getElementById('resetNoticeClose');
+    if (resetClose) resetClose.addEventListener('click', _dismissResetNotice);
 
     // Свернуть/развернуть карточку выполненных квестов
     const questsToggle = _serverInfoContent.querySelector('.quests-done-toggle');
@@ -777,6 +840,8 @@ function openServerInfoModal() {
     const latestTs = String(_currentAnnouncements[0] ? new Date(_currentAnnouncements[0].created_at).getTime() : 0);
     if (_serverInfoModal) _serverInfoModal.dataset.infoTs = latestTs;
     _markCurrentAnnouncementsSeen();
+    // Уведомление о сбросе прочитано — бейдж гаснет (карточка остаётся на 7 дней)
+    _markResetNoticeSeen();
     try { localStorage.removeItem(LEGACY_INFO_SEEN_LS); } catch (_) {}
 
     _updateBadge();
@@ -834,12 +899,22 @@ window.socket.on('announcementsUpdate', (data) => {
 fetch('/api/admin/announcements/public')
     .then(r => r.ok ? r.json() : null)
     .then(data => {
-        if (data && !_announceInitLoaded) {
+        if (!data) return;
+        // Дату последнего сброса применяем всегда — даже если анонсы уже
+        // приехали по сокету раньше ответа этого fetch
+        _applyLastRatingReset(data.lastRatingReset);
+        if (!_announceInitLoaded) {
             _announceInitLoaded = true;
             applyAnnouncements(data.announcements || []);
         }
     })
     .catch(() => {});
+
+// Сброс выполнен, пока пользователь онлайн — карточка и бейдж появляются
+// сразу, не дожидаясь перезапроса эндпоинта анонсов
+window.socket.on('ratingReset', () => {
+    _applyLastRatingReset({ id: null, executedAt: Date.now() });
+});
 
 // Загружаем статус ежедневной награды и квесты при старте
 fetchDailyStatus();

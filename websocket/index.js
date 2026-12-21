@@ -40,6 +40,7 @@ const { setupLeaderboardHandlers } = require('./handlers/leaderboard');
 const { setupDmHandlers } = require('./handlers/dm');
 const { setupFriendsHandlers, notifyFriendsOfStatus } = require('./handlers/friends');
 const { setupLobbyHandlers } = require('./handlers/lobby');
+const ratingResetService = require('../services/ratingResetService');
 
 function initWebSocket(io) {
     setIo(io);
@@ -48,6 +49,8 @@ function initWebSocket(io) {
     // Загружаем server info и объявления: сначала Redis, потом БД
     loadServerInfoCache(db);
     loadAnnouncementsCache(db);
+    // Плановый сброс рейтинга: подхватываем активный план из БД
+    ratingResetService.init(io);
 
     const roomCleanupInterval = setInterval(() => cleanupOldRooms(io), 5 * 60 * 1000);
     const heartbeatInterval = setInterval(() => {
@@ -72,6 +75,7 @@ function initWebSocket(io) {
         clearCooldownCleanup();
         clearChatCleanupInterval();
         clearWsRateLimitTimer();
+        ratingResetService.clearTimer();
     }
     module.exports.cleanupIntervals = cleanupIntervals;
 
@@ -109,6 +113,9 @@ function initWebSocket(io) {
         if (ac.length > 0) {
             socket.emit('announcementsUpdate', { announcements: ac });
         }
+        // Активный плановый сброс рейтинга: баннер с отсчётом после входа
+        const rr = ratingResetService.getActive();
+        if (rr) socket.emit('ratingResetScheduled', { scheduledAt: rr.scheduledAt });
 
         coinsService.getCoins(session.userId, (err, coins) => {
             if (!err) socket.emit('coinsUpdate', { coins, delta: 0, reason: 'init' });

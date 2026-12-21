@@ -303,15 +303,6 @@ body {
     gap: 2px;
 }
 
-.rank-badge {
-    position: absolute;
-    top: -10px;
-    right: -10px;
-    font-size: 1.5rem;
-    z-index: 10;
-    line-height: 1;
-}
-
 .user-avatar {
     font-size: 1.5rem;
     /* margin-right: 10px; */
@@ -4449,3 +4440,198 @@ body.theme-light .chat-spoiler.chat-spoiler-revealed { background: rgba(0, 0, 0,
         z-index: calc(var(--z-modal) + 5);
     }
 }
+
+/* ==================== РЕЙТИНГ (ELO) И ЛИГИ ==================== */
+/* Вкладки лидерборда: «Рейтинг» / «Категории» */
+.leader-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.leader-tab {
+    flex: 1;
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+    opacity: 0.75;
+}
+.leader-tab.active {
+    opacity: 1;
+    border-color: var(--accent-green, #4ade80);
+    color: var(--accent-green, #4ade80);
+}
+/* Лига в строке рейтинг-топа */
+.leader-league {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    margin-right: 8px;
+}
+.leader-league-emoji { font-size: 1rem; }
+.leader-league-name {
+    font-size: 0.72rem;
+    opacity: 0.75;
+    font-weight: 600;
+}
+/* Строка «ваше место» под топ-10 */
+.leaderboard-me-row {
+    border-top: 1px dashed rgba(255, 255, 255, 0.2);
+    color: var(--accent-green, #4ade80);
+}
+/* Поиск игрока во вкладке «Рейтинг» */
+.leader-search {
+    width: 100%;
+    margin-bottom: 8px;
+    font-size: 0.9rem;
+}
+/* Селект категорий обёрнут в кастомный виджет (makeSearchableSelect):
+   сам select скрыт, поэтому прячем обёртку, когда у селекта класс hidden
+   (вкладка «Рейтинг»), — иначе виджет категорий виден всегда */
+.ss-wrapper:has(> select.hidden) {
+    display: none;
+}
+/* Поле поиска по категориям (ss-input виджета) выглядит как поиск по игрокам:
+   у .metro-input свой нижний отступ 15px, у .ss-wrapper — 10px, а у
+   .leader-search — 8px. Выравниваем: внутренний отступ поля убираем,
+   весь зазор даёт обёртка */
+.leaderboard-inner .ss-input {
+    margin-bottom: 0;
+    font-size: 0.9rem;
+}
+.leaderboard-inner .ss-wrapper {
+    margin-bottom: 8px;
+}
+/* Ячейка Elo в строке рейтинга: только число, лиги — в тултипе */
+.leader-rating {
+    cursor: help;
+    outline: none;
+}
+.leader-rating-num {
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+.leader-rating:focus-visible .leader-rating-num {
+    text-decoration: underline;
+}
+/* Общий тултип лестницы лиг (позиционируется из JS у ячейки рейтинга) */
+.league-tip {
+    position: fixed;
+    z-index: 3000;
+    min-width: 210px;
+    max-width: 260px;
+    padding: 8px 10px;
+    background: var(--metro-surface, #14181f);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    font-size: 0.78rem;
+    line-height: 1.35;
+}
+.league-tip-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 2px 0;
+}
+.league-tip-row.passed { opacity: 0.5; }
+.league-tip-row.current {
+    color: var(--accent-green, #4ade80);
+    font-weight: 700;
+}
+.league-tip-row.current .league-tip-name::before {
+    content: '▶ ';
+    font-size: 0.65rem;
+}
+.league-tip-emoji { flex: 0 0 auto; }
+.league-tip-name { flex: 1 1 auto; }
+.league-tip-range {
+    flex: 0 0 auto;
+    opacity: 0.6;
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+}
+/* Плитки рейтинга в публичном профиле: звание/пик/матчи */
+.pub-rating-grid {
+    grid-template-columns: repeat(3, 1fr);
+}
+/* Бейдж лиги в юзер-баре */
+.league-badge {
+    position: absolute;
+    top: -10px;
+    left: -10px;
+    font-size: 1.1rem;
+    z-index: 10;
+    line-height: 1;
+    cursor: default;
+}
+/* Дельта рейтинга на экране итогов матча */
+.rating-delta {
+    font-size: 0.8em;
+    font-weight: 700;
+    margin-left: 6px;
+}
+.rating-up { color: #4ade80; }
+.rating-down { color: #f87171; }
+.rating-zero { color: #94a3b8; }
+/* Рейтинг в VS-оверлее */
+.pre-game-rating {
+    font-size: 1rem;
+    font-weight: 700;
+    opacity: 0.95;
+    margin-right: 8px;
+}
+/* Баннер планового сброса рейтинга в лобби: сам вид задаётся классами
+   .local-no-stats-notice.mt-s на элементе (как у плашки «нет статистики»),
+   здесь только центрирование в широкой полосе под шапкой */
+#ratingResetBanner {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+}
+.rating-reset-left { opacity: 0.75; font-size: 0.85rem; }
+/* Карточка «Рейтинг сброшен» в info-модалке (живёт 7 дней после сброса) */
+.reset-notice-card {
+    position: relative;
+    background: rgba(255, 200, 50, 0.1);
+    border: 1px solid rgba(255, 200, 50, 0.28);
+    border-radius: 8px;
+    padding: 10px 30px 10px 12px;
+    margin-bottom: 12px;
+    color: #ffc933;
+}
+.reset-notice-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+.reset-notice-text {
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
+.reset-notice-close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.9rem;
+    line-height: 1;
+    padding: 4px 6px;
+    opacity: 0.7;
+}
+.reset-notice-close:hover { opacity: 1; }
+/* Карточка планового сброса в админке — в стиле карточек приложения */
+.admin-rating-reset {
+    background: var(--metro-surface);
+    border: 1px solid var(--metro-surface-hover);
+    border-radius: 8px;
+    padding: 14px 16px;
+}
+.admin-reset-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+}
+.admin-reset-row .metro-input { flex: 1; min-width: 0; }

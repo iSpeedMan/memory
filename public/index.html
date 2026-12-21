@@ -103,7 +103,7 @@
                     <button type="button" id="friendsBtn" class="metro-btn accent-purple" title="Friends" aria-label="Friends" data-i18n="friends_title" data-i18n-attr="title,aria-label">👥<span id="friendsBadge" class="friends-notif-badge hidden">0</span></button>
                     <button type="button" id="muteBtn" class="metro-btn accent-orange" aria-label="Toggle sound" data-i18n="toggle_sound" data-i18n-attr="aria-label"><span id="muteIcon">🔊</span></button>
                     <div class="user-profile-trigger" id="profileTrigger">
-                        <span id="currentUserRankBadge" class="rank-badge hidden"></span>
+                        <span id="currentUserLeagueBadge" class="league-badge hidden" title=""></span>
                         <span id="currentUserAvatar" class="user-avatar">😶</span>
                         <span class="profile-user-meta">
                             <span id="currentUserDisp" class="user-name"></span>
@@ -113,6 +113,10 @@
                     <button type="button" id="infoBtn" class="metro-btn accent-blue" title="Announcements" aria-label="Announcements" data-i18n="info_btn_title" data-i18n-attr="title,aria-label">!<span id="infoBadge" class="pending-badge info-badge hidden"></span></button>
                 </div>
             </div>
+
+            <!-- Баннер планового сброса рейтинга (виден всем, пока сброс запланирован) —
+                 стилизован как .local-no-stats-notice, здесь только центрирование -->
+            <div id="ratingResetBanner" class="local-no-stats-notice mt-s hidden"></div>
 
             <div class="metro-grid-lobby">
                 <div class="metro-sidebar">
@@ -128,9 +132,17 @@
                         <div class="leaderboard-inner">
                             <h1 class="metro-title mobile-only mt-0" data-i18n="subtitle_leaders">leaderboard</h1>
                             <h2 class="metro-subtitle mt-l desktop-only" data-i18n="subtitle_leaders">leaderboard</h2>
+                            <div class="leader-tabs">
+                                <button type="button" id="leaderTabRating" class="metro-btn secondary leader-tab active" data-i18n="leaderboard_rating">Rating</button>
+                                <button type="button" id="leaderTabCats" class="metro-btn secondary leader-tab" data-i18n="leaderboard_cats">Categories</button>
+                            </div>
                             <select id="leaderCat" class="metro-select">
                                 <option value="all" data-i18n="all_cats">All categories</option>
                             </select>
+                            <!-- Поиск игрока: только во вкладке «Рейтинг» (вместо селекта категорий) -->
+                            <input type="text" id="leaderSearch" class="metro-input leader-search hidden" maxlength="32"
+                                   autocomplete="off" spellcheck="false" placeholder="Поиск игрока…"
+                                   data-i18n="leader_search_ph" data-i18n-attr="placeholder">
                             <div id="leaderboardBox" class="metro-list" role="list" aria-label="Leaderboard" aria-live="polite" aria-atomic="true" data-i18n="leaderboard_title" data-i18n-attr="aria-label"></div>
                             <button type="button" id="closeLeaderboardBtn" class="metro-btn secondary mt-l w-100 mobile-only" data-i18n="btn_close">Close</button>
                         </div>
@@ -608,6 +620,15 @@
                         <input type="number" id="adminAnnounceReward" class="metro-input hint-reward-input" min="0" max="9999" value="" placeholder="0">
                         <button type="button" id="saveServerInfoBtn" class="metro-btn accent-purple mt-s w-100" data-i18n="admin_info_save">📢 Publish</button>
                         <div id="serverInfoSavedMsg" class="hidden text-dim mt-xs text-center" data-i18n="admin_info_saved">Published! ✅</div>
+                        <div class="mt-m admin-rating-reset">
+                            <label class="metro-subtitle d-block mb-s" data-i18n="admin_rating_reset_title">🗓️ Planned rating reset</label>
+                            <div class="admin-reset-row">
+                                <input type="datetime-local" id="adminRatingResetAt" class="metro-input">
+                                <button type="button" id="scheduleRatingResetBtn" class="metro-btn danger" data-i18n="admin_rating_reset_schedule">⏳ Schedule reset</button>
+                            </div>
+                            <div class="text-dim mt-xs" data-i18n="admin_rating_reset_note">All players' ratings will be reset to 1500</div>
+                            <div id="ratingResetStatus" class="text-dim mt-xs"></div>
+                        </div>
                         <div class="mt-m">
                             <label class="metro-subtitle d-block mb-s" data-i18n="admin_announce_history">Announcements History</label>
                             <div id="adminAnnouncementsList" class="metro-list"></div>
@@ -918,6 +939,7 @@
                 <div id="preGameP1Avatar" class="pre-game-avatar">😶</div>
                 <div id="preGameP1Name" class="pre-game-name">Player 1</div>
                 <div class="pre-game-stats">
+                    <span id="preGameP1Rating" class="pre-game-rating hidden"></span>
                     <span id="preGameP1Total" class="pre-game-stat-num">0</span>
                     <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP1WinRate" class="pre-game-stat-num pre-game-wr">0%</span>
@@ -930,6 +952,7 @@
                 <div id="preGameP2Avatar" class="pre-game-avatar">😶</div>
                 <div id="preGameP2Name" class="pre-game-name">Player 2</div>
                 <div class="pre-game-stats">
+                    <span id="preGameP2Rating" class="pre-game-rating hidden"></span>
                     <span id="preGameP2Total" class="pre-game-stat-num">0</span>
                     <span class="pre-game-stat-lbl" data-i18n="pregame_games_lbl">games</span>
                     <span id="preGameP2WinRate" class="pre-game-stat-num pre-game-wr">0%</span>

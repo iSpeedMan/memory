@@ -114,7 +114,13 @@ if (conf.dbType === 'sqlite') {
             { name: 'daily_streak',      sql: "ALTER TABLE users ADD COLUMN daily_streak INTEGER DEFAULT 0" },
             { name: 'gender',            sql: "ALTER TABLE users ADD COLUMN gender TEXT DEFAULT NULL" },
             { name: 'win_streak',        sql: "ALTER TABLE users ADD COLUMN win_streak INTEGER DEFAULT 0" },
-            { name: 'best_streak',       sql: "ALTER TABLE users ADD COLUMN best_streak INTEGER DEFAULT 0" }
+            { name: 'best_streak',       sql: "ALTER TABLE users ADD COLUMN best_streak INTEGER DEFAULT 0" },
+            // Рейтинговая система (Elo): база 1500, калибровка первые 10 матчей
+            { name: 'rating',            sql: "ALTER TABLE users ADD COLUMN rating INTEGER DEFAULT 1500" },
+            { name: 'rating_games',      sql: "ALTER TABLE users ADD COLUMN rating_games INTEGER DEFAULT 0" },
+            { name: 'peak_rating',       sql: "ALTER TABLE users ADD COLUMN peak_rating INTEGER DEFAULT 1500" },
+            { name: 'rating_win_streak', sql: "ALTER TABLE users ADD COLUMN rating_win_streak INTEGER DEFAULT 0" },
+            { name: 'rating_loss_streak', sql: "ALTER TABLE users ADD COLUMN rating_loss_streak INTEGER DEFAULT 0" }
         ];
         db.all('PRAGMA table_info(users)', [], (err, cols) => {
             if (err || !cols) return;
@@ -232,6 +238,29 @@ if (conf.dbType === 'sqlite') {
             announcement_id INTEGER NOT NULL,
             claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (user_id, announcement_id)
+        )`);
+
+        // История рейтинга: дельты Elo по матчам (графики, анти-фарм)
+        db.run(`CREATE TABLE IF NOT EXISTS rating_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            opponent_id INTEGER,
+            delta INTEGER NOT NULL,
+            new_rating INTEGER NOT NULL,
+            result TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )`);
+        db.run('CREATE INDEX IF NOT EXISTS idx_rating_history_user_time ON rating_history(user_id, created_at DESC)');
+        db.run('CREATE INDEX IF NOT EXISTS idx_rating_history_pair ON rating_history(user_id, opponent_id, created_at)');
+
+        // Плановые сбросы рейтинга (запускаются админом, переживают рестарт)
+        db.run(`CREATE TABLE IF NOT EXISTS rating_resets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scheduled_at INTEGER NOT NULL,
+            status TEXT DEFAULT 'scheduled',
+            created_by INTEGER,
+            created_at INTEGER NOT NULL,
+            executed_at INTEGER
         )`);
 
         db.run(`CREATE TABLE IF NOT EXISTS friends (
@@ -556,6 +585,25 @@ if (conf.dbType === 'sqlite') {
         claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, announcement_id)
     )`);
+    // История рейтинга: дельты Elo по матчам (графики, анти-фарм)
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS rating_history (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL, opponent_id INT NULL,
+        delta INT NOT NULL, new_rating INT NOT NULL,
+        result VARCHAR(10) NOT NULL,
+        created_at BIGINT NOT NULL,
+        INDEX idx_rating_history_user_time (user_id, created_at),
+        INDEX idx_rating_history_pair (user_id, opponent_id, created_at)
+    )`);
+    // Плановые сбросы рейтинга (запускаются админом, переживают рестарт)
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS rating_resets (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        scheduled_at BIGINT NOT NULL,
+        status VARCHAR(20) DEFAULT 'scheduled',
+        created_by INT NULL,
+        created_at BIGINT NOT NULL,
+        executed_at BIGINT NULL
+    )`);
     [
         ['server_info', ''], ['server_info_ts', '0'], ['registration_admin_lock', '1'], ['hint_limit', '3'],
         ['hint_cost_reveal_one', '30'], ['hint_cost_reveal_pair', '50'],
@@ -575,6 +623,12 @@ if (conf.dbType === 'sqlite') {
         ['users', 'gender', 'VARCHAR(20) NULL'],
         ['users', 'win_streak', 'INT DEFAULT 0'],
         ['users', 'best_streak', 'INT DEFAULT 0'],
+        // Рейтинговая система (Elo): база 1500, калибровка первые 10 матчей
+        ['users', 'rating', 'INT DEFAULT 1500'],
+        ['users', 'rating_games', 'INT DEFAULT 0'],
+        ['users', 'peak_rating', 'INT DEFAULT 1500'],
+        ['users', 'rating_win_streak', 'INT DEFAULT 0'],
+        ['users', 'rating_loss_streak', 'INT DEFAULT 0'],
         ['users', 'active_card_skin', "VARCHAR(64) DEFAULT 'card_default'"],
         ['users', 'active_board_bg', "VARCHAR(64) DEFAULT 'bg_default'"],
         ['users', 'active_match_color', "VARCHAR(64) DEFAULT 'color_blue'"],

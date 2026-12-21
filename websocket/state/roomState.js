@@ -4,6 +4,7 @@ const { createRoom: _createRoom, deleteRoom, markRoomsDirty, broadcastRoomsList,
 const { cleanChatHistory } = require('../chatHandlers');
 const { getUserPvpStats } = require('../../services/gameHistory');
 const friendNotifier = require('../../services/friendNotifier');
+const ratingService = require('../../services/ratingService');
 
 const UNICODE_POOL = [...new Set([
     '🍕','🍔','🌮','🍣','🍜','🍩','🎂','🍦','🍓','🍉','🥑','🌽',
@@ -102,8 +103,17 @@ function getPlayerStats(userId, callback) {
         const total = (stats && stats.total) ? Number(stats.total) : 0;
         const wins = (stats && stats.wins) ? Number(stats.wins) : 0;
         const base = { total, wins, winRate: total > 0 ? Math.round(wins / total * 100) : 0, streak: 0 };
-        db.get('SELECT COALESCE(win_streak, 0) AS streak FROM users WHERE id = ?', [userId], (err2, row) => {
-            if (!err2 && row) base.streak = Number(row.streak) || 0;
+        db.get('SELECT COALESCE(win_streak, 0) AS streak, COALESCE(rating, 1500) AS rating, is_admin FROM users WHERE id = ?', [userId], (err2, row) => {
+            if (!err2 && row) {
+                base.streak = Number(row.streak) || 0;
+                // Рейтинг и лига для VS-оверлея; админ вне рейтинга
+                if (Number(row.is_admin) !== 1) {
+                    base.rating = Number(row.rating) || 1500;
+                    const lg = ratingService.getLeague(base.rating);
+                    base.leagueKey = lg.key;
+                    base.leagueEmoji = lg.emoji;
+                }
+            }
             callback(base);
         });
     });
@@ -127,10 +137,27 @@ function getRejoinInfo(userId) {
     return rejoinableRooms.get(userId);
 }
 
-function closeRoom(io, roomId, reason = 'opponent_left') {
+function closeRoom(io, roomId, reason = 'opponent_left', leaverId = null) {
     const room = require('../../services/roomManager').getRoom(roomId);
     const deleted = deleteRoom(roomId);
     if (deleted) {
+        // Абандон живого PvP-матча = поражение покидавшего (рейтинг).
+        // Соперник ничего не получает — иначе согласованный дисконнект
+        // позволял бы фармить рейтинг. Рестарт/краш сервера сюда не попадает:
+        // leaverId передают только явные пути выхода из игры.
+        if (leaverId && room && room.status === 'playing' && !room.isBotMatch) {
+            const opponent = room.players.find(p => p.id !== leaverId && !p.isBot);
+            if (opponent) {
+                require('../../services/ratingService').applyAbandonLoss(leaverId, opponent.id, (err) => {
+                    if (err) {
+                        const logger = require('../../utils/logger');
+                        logger.warn({ err, leaverId }, 'abandon rating loss failed');
+                    } else {
+                        require('../../services/leaderboardService').invalidateLeaderboard(io);
+                    }
+                });
+            }
+        }
         io.to(roomId).emit('roomClosed', reason);
         cleanChatHistory(roomId);
         markRoomsDirty();

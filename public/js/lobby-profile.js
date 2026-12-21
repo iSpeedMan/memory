@@ -84,7 +84,17 @@ async function loadProfileStats() {
         const favCatText = favCat ? (window.categoryName ? window.categoryName(favCatKey, favCat) : favCat) : null;
         const hasGeneral = bestCombo > 0 || !!favCat;
         const categories = Array.isArray(data.categories) ? data.categories : [];
+        // Блок рейтинга (Elo): админ увидит заголовок без блока (rating = null)
+        const ratingBlock = data.rating ? `
+            <h3 class="metro-subtitle mb-s">${window.t('stat_rating_title')}</h3>
+            <div class="metro-stats-grid pvp-stats-grid">
+                <div class="stat-tile"><div class="stat-count"><span class="leader-league-emoji">${window.escHtml(data.rating.leagueEmoji || '')}</span> ${Number(data.rating.rating)}</div><div class="stat-cat">${window.escHtml(window.t(data.rating.leagueKey))}</div></div>
+                <div class="stat-tile"><div class="stat-count">${Number(data.rating.peak)}</div><div class="stat-cat">${window.t('stat_peak')}</div></div>
+                <div class="stat-tile"><div class="stat-count">${Number(data.rating.games)}</div><div class="stat-cat">${window.t('rating_games_lbl')}</div></div>
+            </div>
+        ` : '';
         container.innerHTML = `
+            ${ratingBlock}
             <h3 class="metro-subtitle mb-s">${window.t('stat_pvp_title')}</h3>
             <div class="metro-stats-grid pvp-stats-grid">
                 <div class="stat-tile"><div class="stat-count">${pvp.total}</div><div class="stat-cat">${window.t('stat_total')}</div></div>
@@ -311,6 +321,13 @@ function showPreGameOverlay(data) {
     const p1s = stats[String(p1.id)] || {};
     if (g('preGameP1Total')) g('preGameP1Total').textContent = p1s.total || 0;
     if (g('preGameP1WinRate')) g('preGameP1WinRate').textContent = (p1s.winRate || 0) + '%';
+    // Рейтинг и лига (админ — вне рейтинга, строка скрывается)
+    if (g('preGameP1Rating')) {
+        const hasR1 = p1s.rating !== undefined && p1s.rating !== null;
+        g('preGameP1Rating').textContent = hasR1 ? `${p1s.leagueEmoji || ''} ${p1s.rating}` : '';
+        g('preGameP1Rating').title = hasR1 && window.t ? `${window.t(p1s.leagueKey)} · ${window.t('rating_title')}` : '';
+        g('preGameP1Rating').classList.toggle('hidden', !hasR1);
+    }
     if (g('preGameP1Streak')) {
         const p1Streak = Number(p1s.streak) || 0;
         g('preGameP1Streak').textContent = p1Streak >= 2 ? `🔥${p1Streak}` : '';
@@ -322,6 +339,12 @@ function showPreGameOverlay(data) {
     const p2s = stats[String(p2.id)] || {};
     if (g('preGameP2Total')) g('preGameP2Total').textContent = p2s.total || 0;
     if (g('preGameP2WinRate')) g('preGameP2WinRate').textContent = (p2s.winRate || 0) + '%';
+    if (g('preGameP2Rating')) {
+        const hasR2 = p2s.rating !== undefined && p2s.rating !== null;
+        g('preGameP2Rating').textContent = hasR2 ? `${p2s.leagueEmoji || ''} ${p2s.rating}` : '';
+        g('preGameP2Rating').title = hasR2 && window.t ? `${window.t(p2s.leagueKey)} · ${window.t('rating_title')}` : '';
+        g('preGameP2Rating').classList.toggle('hidden', !hasR2);
+    }
     if (g('preGameP2Streak')) {
         const p2Streak = Number(p2s.streak) || 0;
         g('preGameP2Streak').textContent = p2Streak >= 2 ? `🔥${p2Streak}` : '';

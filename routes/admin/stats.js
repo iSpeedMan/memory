@@ -89,7 +89,12 @@ router.put('/hint-settings', isAdmin, express.json(), (req, res) => {
 router.get('/announcements/public', cache.middleware('admin:announcements:public', 15000), (req, res) => {
     db.all('SELECT id, text, coins_reward, created_at, updated_at FROM server_announcements ORDER BY created_at DESC', [], (err, rows) => {
         if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
-        res.json({ announcements: rows || [] });
+        // Дата последнего выполненного сброса рейтинга — клиент рисует
+        // уведомление в info-модалке в течение 7 дней после сброса
+        db.get('SELECT id, executed_at FROM rating_resets WHERE status = ? AND executed_at IS NOT NULL ORDER BY id DESC LIMIT 1', ['done'], (err2, reset) => {
+            const lastRatingReset = (!err2 && reset) ? { id: reset.id, executedAt: Number(reset.executed_at) } : null;
+            res.json({ announcements: rows || [], lastRatingReset });
+        });
     });
 });
 

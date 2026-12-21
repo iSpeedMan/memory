@@ -1,6 +1,7 @@
 const db = require('../db');
 const redis = require('./redis');
 const { sanitizePreviewData } = require('./shopService');
+const ratingService = require('./ratingService');
 
 const leaderboardCache = new Map();
 const cachedCategories = new Set();
@@ -13,7 +14,7 @@ function decorateLeaderboardRows(rows) {
         const nameColor = sanitizePreviewData('name_color', row.name_color_preview);
         const frame = sanitizePreviewData('avatar_frame', row.frame_preview);
         const title = sanitizePreviewData('title', row.title_preview);
-        return {
+        const item = {
             username: row.username,
             totalScore: row.totalScore,
             avatar: row.avatar || '😶',
@@ -23,6 +24,50 @@ function decorateLeaderboardRows(rows) {
             titleKey: row.title_key || null,
             titleColor: title.color || null,
         };
+        // Строки рейтинг-топа несут лигу для бейджа
+        if (row.rating !== undefined) {
+            const lg = ratingService.getLeague(row.rating);
+            item.rating = row.rating;
+            item.peakRating = row.peak_rating;
+            item.leagueKey = lg.key;
+            item.leagueEmoji = lg.emoji;
+        }
+        return item;
+    });
+}
+
+function _cacheAndEmit(category, result, callback) {
+    const now = Date.now();
+    leaderboardCache.set(category, { data: result, lastUpdate: now });
+    cachedCategories.add(category);
+    if (redis.isAvailable) {
+        redis.setEx(REDIS_KEY(category), REDIS_TTL_SECONDS, JSON.stringify(result)).catch(() => {});
+    }
+    callback(result);
+}
+
+// Топ по рейтингу (Elo): живёт в той же кэш-цепочке под псевдо-категорией
+// 'rating'. Админ-аккаунты не участвуют (вне конкурса).
+function _queryRatingDB(callback) {
+    const query = `SELECT u.username,
+                COALESCE(u.rating, 1500) AS totalScore,
+                COALESCE(u.rating, 1500) AS rating,
+                COALESCE(u.peak_rating, 1500) AS peak_rating,
+                u.avatar,
+                name_color.preview_data AS name_color_preview,
+                frame.preview_data AS frame_preview,
+                title.preview_data AS title_preview,
+                title.item_key AS title_key
+             FROM users u
+             LEFT JOIN shop_items name_color ON name_color.item_key = u.active_name_color
+             LEFT JOIN shop_items frame ON frame.item_key = u.active_avatar_frame
+             LEFT JOIN shop_items title ON title.item_key = u.active_title
+             WHERE u.is_admin = 0
+             ORDER BY totalScore DESC, u.username ASC
+             LIMIT 10`;
+    db.all(query, [], (err, rows) => {
+        const result = err ? [] : decorateLeaderboardRows(rows);
+        _cacheAndEmit('rating', result, callback);
     });
 }
 
@@ -56,23 +101,39 @@ function _queryDB(category, callback) {
                  LEFT JOIN shop_items name_color ON name_color.item_key = u.active_name_color
                  LEFT JOIN shop_items frame ON frame.item_key = u.active_avatar_frame
                  LEFT JOIN shop_items title ON title.item_key = u.active_title
+                 WHERE (u.is_admin IS NULL OR u.is_admin = 0)
                  ORDER BY scores.totalScore DESC LIMIT 10`;
     db.all(query, params, (err, rows) => {
         const result = decorateLeaderboardRows(err ? [] : rows);
-        if (!err) {
-            const now = Date.now();
-            leaderboardCache.set(category, { data: result, lastUpdate: now });
-            cachedCategories.add(category);
-            if (redis.isAvailable) {
-                redis.setEx(REDIS_KEY(category), REDIS_TTL_SECONDS, JSON.stringify(result)).catch(() => {});
-            }
-        }
-        callback(result);
+        if (!err) _cacheAndEmit(category, result, callback);
+        else callback(result);
     });
 }
 
 function getLeaderboard(category, callback) {
     const cacheKey = category || 'all';
+    if (cacheKey === 'rating') {
+        const now = Date.now();
+        const memCached = leaderboardCache.get('rating');
+        if (memCached && (now - memCached.lastUpdate) < LEADERBOARD_CACHE_TTL) {
+            return callback(memCached.data);
+        }
+        if (redis.isAvailable) {
+            redis.get(REDIS_KEY('rating')).then(raw => {
+                if (raw) {
+                    try {
+                        const data = JSON.parse(raw);
+                        leaderboardCache.set('rating', { data, lastUpdate: Date.now() });
+                        return callback(data);
+                    } catch (_) {}
+                }
+                _queryRatingDB(callback);
+            }).catch(() => _queryRatingDB(callback));
+        } else {
+            _queryRatingDB(callback);
+        }
+        return;
+    }
     const now = Date.now();
 
     const memCached = leaderboardCache.get(cacheKey);

@@ -51,7 +51,7 @@ function handleLeaveRejoinableRoom(io, socket) {
         const info = getRejoinInfo(userId);
         if (!info || info.roomId !== roomId) return;
         clearRejoinTimer(userId);
-        closeRoom(io, roomId);
+        closeRoom(io, roomId, 'rejoin_left', userId);
     });
 }
 
@@ -75,7 +75,10 @@ function handleAbandonGame(io, socket) {
                     const info = getRejoinInfo(opponent.id);
                     if (info && info.roomId === id) clearRejoinTimer(opponent.id);
                 }
-                closeRoom(io, id, 'game_abandoned');
+                // Поражение засчитывается отключившемуся сопернику — реальному
+                // покинувшему матч, а не ожидающему игроку, который просто
+                // закрыл мёртвую комнату (иначе абьюз: отстаёшь — «отключаешься»)
+                closeRoom(io, id, 'game_abandoned', opponent ? opponent.id : null);
             }
             break;
         }
@@ -101,7 +104,8 @@ function handleDisconnect(io, socket, connectedSockets) {
                     rejoinableRooms.delete(userId);
                     const r = getRoom(id);
                     if (r && r.players[playerIdx]?.disconnected) {
-                        closeRoom(io, id);
+                        // Соперник так и не вернулся — засчитываем ему поражение
+                        closeRoom(io, id, 'rejoin_timeout', userId);
                     }
                 }, REJOIN_TIMEOUT);
                 rejoinableRooms.set(userId, { roomId: id, playerIdx, timer, addedAt: Date.now() });

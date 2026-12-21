@@ -27,7 +27,7 @@ function switchAdminStatsTab(tabId) {
 
     if (tabId === 'hintsPane' || tabId === 'gameRewardsPane') loadHintSettings();
     if (tabId === 'achievementsPane') loadAchievementRewards();
-    if (tabId === 'announcementsPane') loadAdminAnnouncements();
+    if (tabId === 'announcementsPane') { loadAdminAnnouncements(); loadRatingResetStatus(); }
 }
 
 const _adminStatsSec = document.getElementById('adminStatsSection');
@@ -311,4 +311,76 @@ async function loadAdminAnnouncements() {
     } catch (e) {
         if (list) list.innerHTML = `<div class="metro-list-item text-dim">${window.t('database_error')}</div>`;
     }
+}
+
+// ==================== ПЛАНОВЫЙ СБРОС РЕТИНГА ====================
+// Админ задаёт дату/время: все игроки получают баннер с отсчётом,
+// в назначенный момент рейтинги сбрасываются до 1500 и всем уходит
+// уведомление «сброс произошёл». План переживает рестарт сервера.
+async function loadRatingResetStatus() {
+    const status = document.getElementById('ratingResetStatus');
+    const input = document.getElementById('adminRatingResetAt');
+    if (!status) return;
+    try {
+        const res = await fetch('/api/admin/rating-reset');
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (input && !input.value) {
+            // Значение по умолчанию: через час, шаг минут
+            const d = new Date(Date.now() + 60 * 60 * 1000);
+            d.setSeconds(0, 0);
+            input.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        }
+        if (data.reset && data.reset.scheduledAt) {
+            const when = new Date(data.reset.scheduledAt).toLocaleString();
+            status.innerHTML = `<span>${window.escHtml(window.t('admin_rating_reset_active').replace('{time}', when))}</span> <button type="button" id="cancelRatingResetBtn" class="metro-btn secondary btn-sm mt-xs">${window.t('admin_rating_reset_cancel')}</button>`;
+            const cancelBtn = document.getElementById('cancelRatingResetBtn');
+            if (cancelBtn) cancelBtn.onclick = async () => {
+                cancelBtn.disabled = true;
+                try {
+                    const r = await fetch('/api/admin/rating-reset', { method: 'DELETE' });
+                    if (!r.ok) throw new Error();
+                    if (typeof window.showToast === 'function') window.showToast(window.t('admin_rating_reset_cancelled'));
+                } catch (_) {
+                    if (typeof window.showToast === 'function') window.showToast(window.t('admin_save_error'), 'error');
+                }
+                loadRatingResetStatus();
+            };
+        } else {
+            status.textContent = window.t('admin_rating_reset_none');
+        }
+    } catch (e) {
+        status.textContent = window.t('database_error');
+    }
+}
+
+const scheduleRatingResetBtn = document.getElementById('scheduleRatingResetBtn');
+if (scheduleRatingResetBtn) {
+    scheduleRatingResetBtn.addEventListener('click', async () => {
+        const input = document.getElementById('adminRatingResetAt');
+        if (!input || !input.value) {
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_rating_reset_invalid'), 'error');
+            return;
+        }
+        const scheduledAt = new Date(input.value).getTime();
+        if (!scheduledAt || scheduledAt < Date.now() + 60000) {
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_rating_reset_invalid'), 'error');
+            return;
+        }
+        scheduleRatingResetBtn.disabled = true;
+        try {
+            const res = await fetch('/api/admin/rating-reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scheduledAt })
+            });
+            if (!res.ok) throw new Error();
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_rating_reset_done_msg'));
+        } catch (e) {
+            if (typeof window.showToast === 'function') window.showToast(window.t('admin_rating_reset_invalid'), 'error');
+        } finally {
+            scheduleRatingResetBtn.disabled = false;
+            loadRatingResetStatus();
+        }
+    });
 }
