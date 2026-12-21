@@ -322,6 +322,15 @@ async function loadRatingResetStatus() {
     const input = document.getElementById('adminRatingResetAt');
     if (!status) return;
     try {
+        // Предпросмотр: сколько игроков и строк категорий затронет сброс
+        fetch('/api/admin/rating-reset/preview').then(r => r.ok ? r.json() : null).then(p => {
+            const previewEl = document.getElementById('ratingResetPreview');
+            if (previewEl && p) {
+                previewEl.textContent = window.t('admin_rating_reset_preview')
+                    .replace('{players}', p.players)
+                    .replace('{rows}', p.leaderboardRows);
+            }
+        }).catch(() => {});
         const res = await fetch('/api/admin/rating-reset');
         if (!res.ok) throw new Error();
         const data = await res.json();

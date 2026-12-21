@@ -1,0 +1,69 @@
+'use strict';
+
+// Транзакции db.transaction на MySQL: коммит всего батча, полный откат при
+// ошибке и независимость параллельных транзакций (каждая на своём соединении
+// пула). Раньше этот файл проверял очередь транзакций SQLite — поддержка
+// SQLite удалена, проект работает только на MySQL.
+
+const db = require('../../db');
+
+function run(sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.run(sql, params, function(err) {
+            if (err) reject(err); else resolve(this);
+        });
+    });
+}
+
+const get = (sql, params = []) => new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
+});
+
+describe('MySQL transactions', () => {
+    beforeAll(async () => {
+        await db.waitForReady();
+        await run(`CREATE TABLE IF NOT EXISTS transaction_test (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            marker VARCHAR(64) UNIQUE NOT NULL
+        )`);
+        await run('DELETE FROM transaction_test');
+    });
+
+    afterAll(async () => {
+        await run('DROP TABLE IF EXISTS transaction_test');
+    });
+
+    test('commits the whole batch', async () => {
+        await db.transaction(async tx => {
+            await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', ['commit-1']);
+            await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', ['commit-2']);
+        });
+        const row = await get('SELECT COUNT(*) AS count FROM transaction_test');
+        expect(row.count).toBe(2);
+    });
+
+    test('rolls back everything on error', async () => {
+        await expect(db.transaction(async tx => {
+            await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', ['rollback-1']);
+            throw new Error('boom');
+        })).rejects.toThrow('boom');
+        const row = await get(
+            'SELECT COUNT(*) AS count FROM transaction_test WHERE marker = ?',
+            ['rollback-1']
+        );
+        expect(row.count).toBe(0);
+    });
+
+    test('runs concurrent transactions without losing writes', async () => {
+        const transactions = Array.from({ length: 8 }, (_, index) => db.transaction(async tx => {
+            await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', [`parallel-${index}`]);
+            const row = await tx.get('SELECT COUNT(*) AS count FROM transaction_test', []);
+            return Number(row.count);
+        }));
+        const counts = await Promise.all(transactions);
+        // Каждая транзакция видна хотя бы со своей вставкой.
+        counts.forEach(count => expect(count).toBeGreaterThan(0));
+        const final = await get('SELECT COUNT(*) AS count FROM transaction_test');
+        expect(Number(final.count)).toBe(10);
+    });
+});

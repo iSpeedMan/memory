@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v38';
+const CACHE_VERSION = 'v40';
 const CACHE_NAME = `memory-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 

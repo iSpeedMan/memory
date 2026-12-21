@@ -1,6 +1,6 @@
 'use strict';
 // All dependencies must be mocked BEFORE requiring the module under test
-jest.mock('../../db', () => ({ run: jest.fn(), get: jest.fn(), all: jest.fn(), type: 'sqlite' }));
+jest.mock('../../db', () => ({ run: jest.fn(), get: jest.fn(), all: jest.fn(), type: 'mysql' }));
 jest.mock('../../services/roomManager', () => ({
     getRoom: jest.fn(),
     deleteRoom: jest.fn(),

@@ -1,7 +1,7 @@
 'use strict';
 
 jest.mock('../../db', () => ({
-    type: 'sqlite',
+    type: 'mysql',
     get: jest.fn(),
     all: jest.fn(),
     transaction: jest.fn(),

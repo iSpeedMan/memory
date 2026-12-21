@@ -110,14 +110,10 @@ router.post('/register', registerLimiter, async (req, res) => {
     try {
         const hash = await bcrypt.hash(password, conf.bcryptRounds);
         const result = await db.transaction(async (tx) => {
-            // The write transaction serializes the first-user check on SQLite.
-            // FOR UPDATE also locks the check on MySQL so concurrent signups
-            // cannot both observe an empty users table.
-            const countQuery = db.type === 'mysql'
-                ? 'SELECT `key` FROM server_settings WHERE `key` = ? FOR UPDATE'
-                : 'SELECT COUNT(*) AS count FROM users';
-            if (db.type === 'mysql') await tx.get(countQuery, ['registration_admin_lock']);
-            const row = await tx.get(db.type === 'mysql' ? 'SELECT COUNT(*) AS count FROM users' : countQuery);
+            // FOR UPDATE блокирует проверку первого пользователя на MySQL:
+            // параллельные регистрации не увидят пустую таблицу одновременно.
+            await tx.get('SELECT `key` FROM server_settings WHERE `key` = ? FOR UPDATE', ['registration_admin_lock']);
+            const row = await tx.get('SELECT COUNT(*) AS count FROM users');
             const isAdminVal = Number(row?.count) === 0 ? 1 : 0;
             const insert = await tx.run(
                 'INSERT INTO users (username, password, email, is_admin, avatar) VALUES (?, ?, ?, ?, ?)',
@@ -147,7 +143,7 @@ router.post('/register', registerLimiter, async (req, res) => {
             });
         });
     } catch (e) {
-        if (e?.code === 'SQLITE_CONSTRAINT' || e?.code === 'ER_DUP_ENTRY') {
+        if (e?.code === 'ER_DUP_ENTRY') {
             return res.status(400).json({ error: i18n.t('login_is_busy', lang) });
         }
         logger.error({ err: e }, 'registration error');

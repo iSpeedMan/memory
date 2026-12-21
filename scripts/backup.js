@@ -1,5 +1,9 @@
 'use strict';
 
+// dotenv нужен при автономном запуске (cron/руками): server.js тут не участвует,
+// а db.js берёт реквизиты MySQL из окружения.
+require('dotenv').config();
+
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -15,37 +19,6 @@ const retentionDays = conf.storage.backupRetentionDays;
 
 function timestamp() {
     return new Date().toISOString().replace(/[:.]/g, '-');
-}
-
-function backupSQLiteFile(source, destination) {
-    const sqlite3 = require('sqlite3').verbose();
-    return new Promise((resolve, reject) => {
-        const sourceDb = new sqlite3.Database(source, sqlite3.OPEN_READONLY, (openErr) => {
-            if (openErr) return reject(openErr);
-            runSQLiteBackup(sourceDb, destination).then(() => {
-                sourceDb.close((closeErr) => {
-                    if (closeErr) return reject(closeErr);
-                    resolve(destination);
-                });
-            }, backupErr => {
-                sourceDb.close(() => reject(backupErr));
-            });
-        });
-    });
-}
-
-function runSQLiteBackup(database, destination) {
-    return new Promise((resolve, reject) => {
-        const backup = database.backup(destination);
-        const step = () => {
-            backup.step(-1, (err, done) => {
-                if (err) return reject(err);
-                if (done) return resolve(destination);
-                step();
-            });
-        };
-        step();
-    });
 }
 
 async function runMySqlDump(destination) {
@@ -93,28 +66,10 @@ async function runMySqlDump(destination) {
 }
 
 async function backupDatabase(targetDir) {
-    if (conf.dbType === 'sqlite') {
-        if (conf.sqlite.filename === ':memory:') {
-            throw new Error('Cannot back up an in-memory SQLite database');
-        }
-        await db.backup(path.join(targetDir, 'database.sqlite'));
-
-        const sessionsSource = conf.storage.sessionDbPath;
-        if (fs.existsSync(sessionsSource)) {
-            await backupSQLiteFile(sessionsSource, path.join(targetDir, 'sessions.sqlite'));
-        }
-        return ['database.sqlite', ...(fs.existsSync(sessionsSource) ? ['sessions.sqlite'] : [])];
-    }
-
+    // БД — только MySQL: канонический дамп делает mysqldump.
     const dumpPath = path.join(targetDir, 'database.sql');
     await runMySqlDump(dumpPath);
-    const files = ['database.sql'];
-    const sessionsSource = conf.storage.sessionDbPath;
-    if (fs.existsSync(sessionsSource)) {
-        await backupSQLiteFile(sessionsSource, path.join(targetDir, 'sessions.sqlite'));
-        files.push('sessions.sqlite');
-    }
-    return files;
+    return ['database.sql'];
 }
 
 async function copyUploads(targetDir) {
@@ -168,8 +123,14 @@ async function createBackup() {
 }
 
 async function main() {
-    const result = await createBackup();
-    console.log(JSON.stringify({ ok: true, ...result }));
+    try {
+        const result = await createBackup();
+        console.log(JSON.stringify({ ok: true, ...result }));
+    } finally {
+        // Пул MySQL держит event loop живым — без закрытия CLI-процесс
+        // не завершится сам (шедулер внутри приложения это не затрагивает).
+        await db.end().catch(() => {});
+    }
 }
 
 if (require.main === module) {

@@ -8,7 +8,6 @@ const persistentDir = path.join(require('os').tmpdir(), 'metro-memory-data');
 const productionEnv = {
     PATH: process.env.PATH,
     NODE_ENV: 'production',
-    MEMORY_DB_TYPE: 'mysql',
     MYSQL_HOST: 'mysql.example.invalid',
     MYSQL_USER: 'metro_test',
     MYSQL_PASSWORD: 'test-only-password',
@@ -23,7 +22,7 @@ const productionEnv = {
 function loadConf(overrides = {}) {
     return spawnSync(
         process.execPath,
-        ['-e', `const c=require('./conf'); console.log(JSON.stringify(c.storage));`],
+        ['-e', `const c=require('./conf'); console.log(JSON.stringify({ dbType: c.dbType, storage: c.storage }));`],
         {
             cwd: projectRoot,
             env: { ...productionEnv, ...overrides },
@@ -33,10 +32,17 @@ function loadConf(overrides = {}) {
 }
 
 describe('production deployment configuration', () => {
-    test('requires MySQL instead of silently starting with SQLite', () => {
-        const result = loadConf({ MEMORY_DB_TYPE: 'sqlite' });
+    test('project is MySQL-only: dbType is always mysql', () => {
+        const result = loadConf({});
+        expect(result.status).toBe(0);
+        const parsed = JSON.parse(result.stdout.trim());
+        expect(parsed.dbType).toBe('mysql');
+    });
+
+    test('requires MySQL credentials in production', () => {
+        const result = loadConf({ MYSQL_HOST: '' });
         expect(result.status).not.toBe(0);
-        expect(result.stderr).toContain('MEMORY_DB_TYPE=mysql is required in production');
+        expect(result.stderr).toContain('MYSQL_HOST must be configured for production MySQL');
     });
 
     test('requires an absolute persistent-volume mount path', () => {
@@ -45,14 +51,15 @@ describe('production deployment configuration', () => {
         expect(result.stderr).toContain('PERSISTENT_DATA_DIR must be an absolute');
     });
 
-    test('places uploads, sessions, and backups beneath the persistent volume', () => {
+    test('places uploads and backups beneath the persistent volume', () => {
         const result = loadConf({ BACKUP_DIR: 'daily-backups' });
         expect(result.status).toBe(0);
-        const storage = JSON.parse(result.stdout.trim());
-        expect(storage.uploadsDir).toBe(path.join(persistentDir, 'uploads'));
-        expect(storage.sessionsDir).toBe(path.join(persistentDir, 'sessions'));
-        expect(storage.sessionDbPath).toBe(path.join(persistentDir, 'sessions', 'sessions.sqlite'));
-        expect(storage.backupDir).toBe(path.join(persistentDir, 'daily-backups'));
+        const parsed = JSON.parse(result.stdout.trim());
+        expect(parsed.storage.uploadsDir).toBe(path.join(persistentDir, 'uploads'));
+        expect(parsed.storage.backupDir).toBe(path.join(persistentDir, 'daily-backups'));
+        // SQLite-сессии удалены — никаких session-путей быть не должно.
+        expect(parsed.storage.sessionsDir).toBeUndefined();
+        expect(parsed.storage.sessionDbPath).toBeUndefined();
     });
 
     test('rejects a backup directory outside the mounted volume', () => {

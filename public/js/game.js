@@ -1069,6 +1069,13 @@ safeOn('gameOver', (data) => {
         const mine = data.ratings[String(window.currentUserId)];
         if (mine && typeof mine.new === 'number') {
             window.updateMyLeagueBadge({ rating: mine.new, leagueKey: mine.leagueKey, leagueEmoji: mine.leagueEmoji });
+            // Пересечение границы лиг — тост-поздравление (или предупреждение)
+            if (mine.leagueChanged && typeof window.showToast === 'function') {
+                const to = mine.leagueChanged.to;
+                const leagueName = `${to.emoji} ${window.t(to.key)}`;
+                const key = mine.leagueChanged.direction === 'down' ? 'league_down_toast' : 'league_up_toast';
+                window.showToast(window.t(key).replace('{league}', leagueName));
+            }
         }
     }
 });

@@ -73,6 +73,24 @@ async function loadProfileStats() {
     const container = document.getElementById('profStatsContent');
     if (!container) return;
     container.innerHTML = '';
+    // Последние рейтинговые матчи — независимый запрос, чипсы дорисовываем,
+    // когда придут (блок существует только у игравших рейтинг)
+    fetch('/api/leaderboard/history?limit=10')
+        .then(r => (r.ok ? r.json() : null))
+        .then(h => {
+            const holder = document.getElementById('ratingHistoryRow');
+            const items = h && Array.isArray(h.history) ? h.history : [];
+            if (!holder || !items.length) return;
+            holder.innerHTML = items.map(m => {
+                const cls = m.delta > 0 ? 'rating-up' : (m.delta < 0 ? 'rating-down' : 'rating-zero');
+                const sign = m.delta > 0 ? '+' : '';
+                const when = new Date(m.at).toLocaleDateString();
+                const title = `${m.result} · ${m.opponentName || '—'} · ${when}`;
+                return `<span class="rating-history-chip ${cls}" title="${window.escHtml(title)}">${sign}${m.delta}</span>`;
+            }).join('');
+            holder.classList.remove('hidden');
+        })
+        .catch(() => {});
     try {
         const res = await fetch('/api/profile/stats');
         const data = await res.json();
@@ -92,6 +110,7 @@ async function loadProfileStats() {
                 <div class="stat-tile"><div class="stat-count">${Number(data.rating.peak)}</div><div class="stat-cat">${window.t('stat_peak')}</div></div>
                 <div class="stat-tile"><div class="stat-count">${Number(data.rating.games)}</div><div class="stat-cat">${window.t('rating_games_lbl')}</div></div>
             </div>
+            <div id="ratingHistoryRow" class="rating-history-row hidden mt-xs" title="${window.escHtml(window.t('rating_history_title'))}"></div>
         ` : '';
         container.innerHTML = `
             ${ratingBlock}

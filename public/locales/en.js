@@ -284,7 +284,11 @@
         admin_rating_reset_invalid: "Pick a future date and time (at least a minute ahead)",
         admin_rating_reset_done_msg: "Reset scheduled! Players will be notified.",
         admin_rating_reset_cancelled: "Scheduled reset cancelled",
-        admin_rating_reset_note: "All players' ratings (except admins) will become 1500"
+        admin_rating_reset_note: "All players' ratings (except admins) will become 1500",
+        admin_rating_reset_preview: "Affects {players} player(s), {rows} category rows",
+        league_up_toast: "🎉 You advanced to {league}!",
+        league_down_toast: "📉 You dropped to {league}",
+        rating_history_title: "Recent rated matches"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_en = data; }

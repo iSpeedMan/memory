@@ -284,7 +284,11 @@
         admin_rating_reset_invalid: "Укажите будущие дату и время (минимум через минуту)",
         admin_rating_reset_done_msg: "Сброс запланирован! Игроки получат уведомление.",
         admin_rating_reset_cancelled: "Плановый сброс отменён",
-        admin_rating_reset_note: "Рейтинг всех игроков (кроме админов) станет 1500"
+        admin_rating_reset_note: "Рейтинг всех игроков (кроме админов) станет 1500",
+        admin_rating_reset_preview: "Затронет: {players} игрок(ов), строк категорий: {rows}",
+        league_up_toast: "🎉 Вы вышли в лигу {league}!",
+        league_down_toast: "📉 Вы перешли в лигу {league}",
+        rating_history_title: "Последние рейтинговые матчи"
     };
     if (typeof module !== 'undefined' && module.exports) { module.exports = data; }
     else { window.__locale_ru = data; }

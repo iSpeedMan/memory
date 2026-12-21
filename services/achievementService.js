@@ -48,9 +48,7 @@ function hasAchievement(userId, key, callback) {
 function awardAchievement(userId, key, io) {
     if (!ACHIEVEMENTS[key]) return;
     const coins = achievementRewards.getReward(key);
-    const insertSql = db.type === 'mysql'
-        ? 'INSERT IGNORE INTO user_achievements (user_id, achievement_key) VALUES (?, ?)'
-        : 'INSERT OR IGNORE INTO user_achievements (user_id, achievement_key) VALUES (?, ?)';
+    const insertSql = 'INSERT IGNORE INTO user_achievements (user_id, achievement_key) VALUES (?, ?)';
 
     return db.transaction(async (tx) => {
         const insert = await tx.run(insertSql, [userId, key]);

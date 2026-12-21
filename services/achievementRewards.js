@@ -79,9 +79,7 @@ function set(updates, cb) {
     const entries = Object.entries(updates).filter(([k]) => ALL_KEYS.includes(k));
     if (!entries.length) return cb && cb(null);
     const values = entries.map(([key, val]) => [key, Math.max(0, parseInt(val, 10) || 0)]);
-    const upsertSql = db.type === 'mysql'
-        ? 'INSERT INTO server_settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)'
-        : 'INSERT OR REPLACE INTO server_settings (`key`, value) VALUES (?, ?)';
+    const upsertSql = 'INSERT INTO server_settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)';
 
     db.transaction(async (tx) => {
         for (const [key, value] of values) {

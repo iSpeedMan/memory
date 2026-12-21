@@ -30,19 +30,10 @@ function debouncedInvalidateLeaderboard(io) {
 
 function upsertCardStat(userId, category, cardValue) {
     const cb = (err) => { if (err) logger.warn({ err, userId, category, cardValue }, 'upsertCardStat failed'); };
-    if (db.type === 'mysql') {
-        db.run(
-            'INSERT INTO user_card_stats (user_id, category, card_value, matches) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE matches = matches + 1',
-            [userId, category, cardValue], cb
-        );
-    } else {
-        db.run(
-            db.type === 'mysql'
-                ? 'INSERT INTO user_card_stats (user_id, category, card_value, matches) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE matches = matches + 1'
-                : 'INSERT INTO user_card_stats (user_id, category, card_value, matches) VALUES (?, ?, ?, 1) ON CONFLICT(user_id, category, card_value) DO UPDATE SET matches = matches + 1',
-            [userId, category, cardValue], cb
-        );
-    }
+    db.run(
+        'INSERT INTO user_card_stats (user_id, category, card_value, matches) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE matches = matches + 1',
+        [userId, category, cardValue], cb
+    );
 }
 
 function releaseProcessing(room) {

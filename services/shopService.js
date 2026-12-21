@@ -233,9 +233,7 @@ function buyItem(userId, itemKey, callback) {
         // «нет в инвентаре» (REPEATABLE READ не видит чужую незафиксированную
         // строку), поэтому уникальный ключ ловит второй INSERT. IGNORE даёт
         // changes=0 -> дружелюбное already_owned вместо db_error.
-        const insertSql = db.type === 'mysql'
-            ? 'INSERT IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)'
-            : 'INSERT OR IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)';
+        const insertSql = 'INSERT IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)';
         const inserted = await tx.run(insertSql, [userId, itemKey]);
         if (!inserted || inserted.changes !== 1) return { ok: false, error: 'already_owned' };
         const updated = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
@@ -304,9 +302,7 @@ function adminGetAllItems(callback) {
 
 function adminCreateItem(data, callback) {
     const { item_key, category, name, price_mc, rarity, preview_data, is_active } = data;
-    const insertSql = db.type === 'mysql'
-        ? 'INSERT INTO shop_items (item_key, category, name, price_mc, rarity, preview_data, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        : 'INSERT INTO shop_items (item_key, category, name, price_mc, rarity, preview_data, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)';
+    const insertSql = 'INSERT INTO shop_items (item_key, category, name, price_mc, rarity, preview_data, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)';
 
     db.run(
         insertSql,

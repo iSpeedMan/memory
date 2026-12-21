@@ -1,7 +1,7 @@
 'use strict';
 
 jest.mock('../../db', () => ({
-    type: 'sqlite',
+    type: 'mysql',
     transaction: jest.fn(),
     all: jest.fn(),
     get: jest.fn(),
@@ -31,7 +31,7 @@ describe('awardAchievement', () => {
 
         expect(tx.run).toHaveBeenNthCalledWith(
             1,
-            'INSERT OR IGNORE INTO user_achievements (user_id, achievement_key) VALUES (?, ?)',
+            'INSERT IGNORE INTO user_achievements (user_id, achievement_key) VALUES (?, ?)',
             [7, 'first_win']
         );
         expect(tx.run).toHaveBeenNthCalledWith(

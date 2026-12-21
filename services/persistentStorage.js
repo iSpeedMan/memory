@@ -43,7 +43,6 @@ async function preparePersistentStorage() {
     await assertWritableDirectory(root);
     const directories = [
         conf.storage.uploadsDir,
-        conf.storage.sessionsDir,
         conf.storage.backupDir
     ];
     for (const directory of directories) {

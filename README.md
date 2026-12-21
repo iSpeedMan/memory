@@ -1,6 +1,6 @@
 # Metro Memory
 
-Многопользовательская браузерная игра на память карточек с реальным временем. Построена на Node.js, Express, Socket.IO и SQLite/MySQL (MariaDB). Дизайн в стиле тёмного Metro UI.
+Многопользовательская браузерная игра на память карточек с реальным временем. Построена на Node.js, Express, Socket.IO и MySQL/MariaDB. Дизайн в стиле тёмного Metro UI.
 
 ---
 
@@ -52,6 +52,20 @@ Metro Memory — классическая игра «Найди пару» в о
 ### Таблица лидеров
 - Глобальный и по-категорийный рейтинг, обновляется через WebSocket
 - Кэш 30 секунд (двухуровневый: L1 память + L2 Redis при наличии)
+
+### Система рейтинга (Elo)
+- Рейтинг меняется только в PvP-партиях: матчи с ботом и с администраторами не влияют
+- Старт 1500; первые 10 матчей — калибровка с усиленным K=40, далее K=24; пол снизу — 100
+- Серии побед усиливают дельту (+10% за шаг, максимум ×1.25)
+- Анти-фарм: повторный матч с тем же соперником в течение 3 часов даёт ×0.25
+- Покидание незавершённой партии засчитывается как поражение
+- 9 лиг-«станций»: 🎫 Пассажир (до 1099) … 🚇 Машинист (1400–1499), 🎛️ Диспетчер (1500–1599,
+  старт) … 👑 Метро-легенда (1800+); пересечение границы лиги — тост-уведомление
+- Игроки без единого рейтингового матча скрыты в таблице и поиске (рейтинг «не начат»)
+- В профиле — чипсы последних 10 матчей с дельтой (+20 / −15); история переживает сбросы
+- Плановый сброс: админ назначает дату (с предпросмотром затронутых данных), игроки
+  заранее видят баннер с отсчётом; очки категорий перед очисткой сохраняются в
+  страховочную таблицу `leaderboard_backup_reset<N>`, по факту публикуется анонс
 
 ### Друзья и личные сообщения
 - Система друзей: запросы, список, онлайн-статус
@@ -109,10 +123,10 @@ Metro Memory — классическая игра «Найди пару» в о
 | Среда выполнения | Node.js 20+ |
 | Веб-фреймворк | Express 5 |
 | Реальное время | Socket.IO |
-| База данных | SQLite для разработки или MySQL/MariaDB (обязательно для production) |
+| База данных | MySQL/MariaDB (единственная поддерживаемая СУБД) |
 | Кэш (опционально) | Redis (сессии, API-кэш, leaderboard, чат, rate-limit, флаги «в игре») |
 | Фронтенд | Vanilla JS + CSS, сборка через esbuild |
-| Сессии | `express-session` + SQLite на постоянном томе / Redis |
+| Сессии | `express-session` + Redis (фолбэк — память, только для dev) |
 | Авторизация | bcrypt (хеширование паролей) |
 | Логирование | pino + pino-pretty |
 | API-документация | Swagger UI (swagger-jsdoc + swagger-ui-express) |
@@ -124,18 +138,24 @@ Metro Memory — классическая игра «Найди пару» в о
 ## Структура проекта
 
 ```
-├── server.js                   Точка входа, HTTP-сервер + Socket.IO
+├── server.js                   Точка входа, HTTP-сервер + Socket.IO, graceful shutdown
 ├── app.js                      Express-приложение, middleware, роуты, кэш статики
 ├── conf.js                     Конфигурация из переменных окружения
-├── db.js                       Подключение к БД (SQLite / MySQL), схема таблиц
+├── db.js                       Подключение к БД (MySQL/MariaDB), базовая схема таблиц
+├── db/
+│   └── migrator.js             Версионированные миграции: журнал schema_migrations,
+│                               применение migrations/*.sql при старте (idempotent)
+├── migrations/                 SQL-миграции схемы: 001_baseline, 002_очистка сирот,
+│                               003_внешние ключи (FK на users с ON DELETE CASCADE)
 ├── docs/
 │   ├── swagger.js              OpenAPI 3.0 спецификация (смонтирована на /api/docs)
+│   └── production-single-instance.md  Развёртывание на одном инстансе
 ├── scripts/
 │   ├── build.js                Продакшн-сборка: бандл JS + минификация CSS
-│   ├── backup.js               Резервное копирование (SQLite/MySQL)
+│   ├── backup.js               Резервное копирование (mysqldump + uploads + manifest)
+│   ├── memory-backup.sh        Независимый слой бэкапов: gzip-дамп + ротация (для cron)
 │   ├── memory.initd            OpenRC-сервис (Alpine Linux)
-│   ├── memory.confd            Настройки сервиса (ulimit и т.п.)
-│   └── migrate-sqlite-to-mysql.js  Миграция данных SQLite -> MariaDB
+│   └── memory.confd            Настройки сервиса (ulimit и т.п.)
 ├── dist/                       Результат сборки (24 файла → 1 бандл, создаётся npm run build)
 ├── config/
 │   └── profanity.js            Список слов для цензуры чата
@@ -144,7 +164,7 @@ Metro Memory — классическая игра «Найди пару» в о
 │   ├── categories.js           Список категорий, предложение пользователем
 │   ├── dailyReward.js          Ежедневный бонус (вход за монеты)
 │   ├── friends.js              API дружбы
-│   ├── leaderboard.js          Таблица лидеров
+│   ├── leaderboard.js          Таблица лидеров, своё место, поиск, история матчей
 │   ├── shop.js                 Магазин косметики (каталог, покупка, экипировка)
 │   ├── userProfile.js          Данные профиля
 │   ├── announcements.js        Объявления и получение монет
@@ -155,6 +175,7 @@ Metro Memory — классическая игра «Найди пару» в о
 │       ├── categories.js       CRUD категорий
 │       ├── shop.js             CRUD товаров магазина (admin)
 │       ├── stats.js            Статистика сервера
+│       ├── rating.js           Плановый сброс рейтинга (расписание + предпросмотр)
 │       └── coins.js            Управление монетами
 ├── websocket/
 │   ├── index.js                Обработчик подключений Socket.IO
@@ -177,6 +198,11 @@ Metro Memory — классическая игра «Найди пару» в о
 │   ├── roomManager.js          Хранилище комнат в памяти
 │   ├── gameHistory.js          Запись и чтение истории игр
 │   ├── leaderboardService.js   Формирование таблицы рейтинга с кэшем
+│   ├── ratingService.js        Elo-ядро: K-факторы, серии, анти-фарм, лиги, сброс
+│   ├── ratingResetService.js   Плановый сброс рейтинга: план в БД, страховочная
+│   │                           копия очков категорий, автоанонс, события Socket.IO
+│   ├── scheduler.js            Мини-шедулер фоновых задач (общий master-тик 5 с):
+│   │                           проверка планового сброса, авто-бэкапы
 │   ├── botLogic.js             ИИ бота
 │   ├── botTracker.js           Ограничение партий с ботом (Redis Hash)
 │   ├── achievementService.js   Система достижений
@@ -256,20 +282,22 @@ npm install
 
 ```env
 PORT=5000
-MEMORY_DB_TYPE=sqlite
+MYSQL_HOST=localhost
+MYSQL_USER=db_user
+MYSQL_PASSWORD=пароль
+MYSQL_DATABASE=memorydb
 SESSION_SECRET=замените_на_длинный_случайный_секрет
 ```
 
-Для MySQL дополнительно: `MYSQL_HOST`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`.
+Реквизиты MySQL обязательны всегда: проект работает только на MySQL/MariaDB.
 
 | Переменная | По умолчанию | Описание |
 |---|---|---|
 | `PORT` | `5000` | Порт сервера |
 | `NODE_ENV` | `development` | `production` включает secure cookies (требует HTTPS) |
-| `MEMORY_DB_TYPE` | `sqlite` | Тип БД: `sqlite` или `mysql` (MariaDB) |
-| `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` | — | Подключение к MariaDB (обязательно в production) |
+| `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` | — | Подключение к MariaDB (обязательны всегда) |
+| `MYSQL_CONNECTION_LIMIT` | `10` | Лимит соединений пула mysql2 (тесты ставят 2) |
 | `PERSISTENT_DATA_DIR` | — | Абсолютный путь смонтированного постоянного тома; обязателен в production |
-| `SQLITE_FILENAME` | `database.sqlite` | Имя файла SQLite |
 | `SESSION_SECRET` | случайный | Секрет сессий (задайте своё!) |
 | `BCRYPT_ROUNDS` | `10` | Число раундов bcrypt при хешировании паролей (production: 10–15) |
 | `APP_TIMEZONE` | системный | Часовой пояс для daily-бонусов (например `Europe/Moscow`) |
@@ -284,6 +312,12 @@ SESSION_SECRET=замените_на_длинный_случайный_секр�
 | `MAIL_PASS` | — | SMTP пароль |
 | `MAIL_FROM` | — | Адрес отправителя email |
 | `MAIL_TLS_REJECT_UNAUTHORIZED` | `true` | Проверять TLS-сертификат SMTP-сервера (`false` только в dev) |
+| `BACKUP_INTERVAL_HOURS` | `24` | Период автоматических бэкапов приложения (1–168) |
+| `BACKUP_RETENTION_DAYS` | `14` | Сколько дней хранить бэкапы приложения |
+| `CACHE_LEADERBOARD_MS` | `30000` | TTL кэша лидерборда (Map+Redis и HTTP-кэш) |
+| `CACHE_ADMIN_STATS_MS` | `30000` | TTL кэша админ-статистики |
+| `CACHE_ANNOUNCEMENTS_MS` | `15000` | TTL кэша объявлений |
+| `CACHE_ADMIN_CATEGORIES_MS` | `60000` | TTL кэша списка категорий (admin) |
 
 Production-развёртывание на одном внешнем инстансе, подключение постоянного тома,
 автоматические backup и восстановление описаны в
@@ -330,18 +364,34 @@ rc-service memory restart                # перезапуск
 
 Лимит открытых файлов задаётся в `/etc/conf.d/memory` (`rc_ulimit="-n 16384"`).
 
-### Миграция SQLite → MariaDB
+### База данных (MySQL/MariaDB)
+
+Проект работает только на MySQL/MariaDB — поддержка SQLite удалена. Создание базы:
 
 ```sh
-# 1. Настроить в .env: MEMORY_DB_TYPE=mysql и MYSQL_* (см. выше), остановить приложение
-# 2. Создать БД и пользователя:
 mariadb -e "CREATE DATABASE IF NOT EXISTS memorydb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-            CREATE USER IF NOT EXISTS 'memory'@'localhost' IDENTIFIED BY 'пароль';
-            GRANT ALL ON memorydb.* TO 'memory'@'localhost'; FLUSH PRIVILEGES;"
-# 3. Перенести данные (SQLite-файл остаётся нетронутым):
-MEMORY_DB_TYPE=mysql node scripts/migrate-sqlite-to-mysql.js [database.sqlite]
-# 4. Запустить приложение — оно теперь работает на MariaDB
+            CREATE USER IF NOT EXISTS 'db_user'@'localhost' IDENTIFIED BY 'пароль';
+            GRANT ALL ON memorydb.* TO 'db_user'@'localhost'; FLUSH PRIVILEGES;"
 ```
+
+Структуру таблиц приложение создаёт и обновляет само при старте: `db.js`
+выполняет идемпотентные `CREATE TABLE IF NOT EXISTS` и добавление недостающих
+колонок, затем применяются **версионированные миграции** из `migrations/`:
+
+- файлы применяются строго по порядку номеров, один раз; факт применения и
+  контрольная сумма журналируются в таблице `schema_migrations`;
+- у существующей базы при первом старте автоматически помечается базовая
+  миграция `001_baseline.sql` (автобазис) — историческая схема не «применяется» заново;
+- ошибка миграции не останавливает сервер: файл остаётся ожидающим и будет
+  повторён при следующем рестарте (событие логируется как `Migration failed`);
+- уже применённые файлы редактировать нельзя — при расхождении контрольной
+  суммы в лог пишется предупреждение.
+
+Схема данных: на «живые» ссылки на пользователей (`leaderboard`, `user_inventory`,
+`user_quests`, `friends`, `direct_messages`) наложены внешние ключи с
+`ON DELETE CASCADE` — удаление аккаунта автоматически чистит его строки.
+Исторические таблицы (`rating_history`, `game_history`, `user_card_stats`)
+внешних ключей не имеют: история матчей переживает удаление аккаунта.
 
 ### Запуск (режим разработки)
 
@@ -419,6 +469,49 @@ nginx -s reload
 
 ---
 
+## Резервное копирование
+
+Работают два независимых слоя — отказ одного не отменяет другой.
+
+### Слой 1: встроенный планировщик приложения
+
+`services/backupScheduler.js` (на общем шедулере фоновых задач) через минуту
+после старта делает первый бэкап, далее — каждые `BACKUP_INTERVAL_HOURS` (24 ч).
+Каждый бэкап — `scripts/backup.js`: `mysqldump` базы + каталог `uploads/` +
+`manifest.json` в `BACKUP_DIR` (по умолчанию `backups/` внутри постоянного тома).
+Хранение — `BACKUP_RETENTION_DAYS` (14 дней). После неудачи — повторная попытка
+через час. Ручной запуск: `npm run backup`.
+
+### Слой 2: shell-скрипт по cron (не зависит от приложения)
+
+`scripts/memory-backup.sh` — gzip-дамп базы с ротацией (по умолчанию 14 копий)
+и собственным журналом. Устанавливается один раз:
+
+```sh
+cp scripts/memory-backup.sh /usr/local/bin/ && chmod +x /usr/local/bin/memory-backup.sh
+# crontab -e (от root):
+40 2 * * * /usr/local/bin/memory-backup.sh daily
+```
+
+Настраивается переменными окружения: `DB_NAME` (по умолчанию `memorydb`),
+`BACKUP_DIR` (`/var/backups/memory`), `KEEP_COUNT` (14), `LOG`
+(`/var/log/memory-backup.log`). Журнал сам подрезается до 200 последних строк.
+
+### Восстановление
+
+```sh
+# дамп базы (файл из бэкапа приложения: <BACKUP_DIR>/.../database.sql, или .sql.gz слоя 2)
+gunzip -c memorydb-YYYYmmdd-HHMMSS.sql.gz | mysql memorydb
+# файлы загрузок (бэкап приложения) — обратно в постоянный том
+rsync -a <backup>/uploads/ "$PERSISTENT_DATA_DIR/uploads/"
+```
+
+После восстановления: `rc-service memory restart`, проверить `/health` (или `/ready`)
+и одну из загруженных картинок. Перед восстановлением сделайте свежий бэкап
+текущего состояния (`memory-backup.sh pre-restore`).
+
+---
+
 ## Стандартный аккаунт администратора
 
 Первый администратор создаётся автоматически при первом запуске из
@@ -441,7 +534,18 @@ npm test              # все тесты
 npm run test:coverage # с покрытием
 ```
 
-Тесты находятся в `tests/` (unit и integration).
+Тесты находятся в `tests/` (unit и integration) и работают против реального
+MySQL/MariaDB (SQLite-поддержка удалена):
+
+- база тестов — `memorydb_test`; `tests/globalSetup.js` создаёт её и схему
+  силами самого `db.js` (вместе с миграциями), `tests/afterEnv.js` чистит
+  данные перед каждым тест-файлом;
+- `MYSQL_CONNECTION_LIMIT` принудительно = 2, `maxWorkers: 1` — чтобы пул
+  не исчерпывал лимит соединений сервера;
+- реквизиты берутся из `.env`, но база всегда подменяется на `memorydb_test`
+  (`tests/testEnv.js`) — боевые данные недостижимы;
+- среди тестов — регрессия Elo-ядра (серии, анти-фарм, пол, матчи с админом),
+  миграций и внешних ключей, шедулера фоновых задач.
 
 ---
 

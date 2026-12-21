@@ -2,46 +2,41 @@
 
 const conf = require('../conf');
 const logger = require('../utils/logger');
+const scheduler = require('./scheduler');
 const { createBackup } = require('../scripts/backup');
 
-function startBackupScheduler() {
-    if (!conf.isProduction) return { stop: async () => {} };
+const BACKUP_JOB = 'backup';
+const FIRST_BACKUP_DELAY_MS = 60 * 1000; // первый бэкап через минуту после старта
 
+function startBackupScheduler() {
+    // Работаем всегда, а не только в production: на текущем сервере
+    // NODE_ENV=production сознательно не ставится, а бэкапы нужны
+    // независимо от этого (см. /usr/local/bin/memory-backup.sh — второй,
+    // независимый от приложения слой).
     const intervalMs = conf.storage.backupIntervalHours * 60 * 60 * 1000;
     const retryMs = Math.min(intervalMs, 60 * 60 * 1000);
-    let timer = null;
     let activeBackup = null;
-    let stopped = false;
 
-    function schedule(delayMs) {
-        if (stopped) return;
-        timer = setTimeout(run, delayMs);
-        if (timer.unref) timer.unref();
-    }
-
-    async function run() {
-        if (stopped) return;
-        let nextDelay = intervalMs;
+    // Задача в общем шедулере: возврат retryMs после ошибки задаёт
+    // разовую повторную попытку через час вместо полных суток.
+    scheduler.add(BACKUP_JOB, intervalMs, async () => {
         activeBackup = createBackup();
         try {
             const result = await activeBackup;
             logger.info({ directory: result.directory }, 'Scheduled backup completed');
         } catch (err) {
-            nextDelay = retryMs;
             logger.error({ err }, 'Scheduled backup failed; retry scheduled');
+            return retryMs;
         } finally {
             activeBackup = null;
-            schedule(nextDelay);
         }
-    }
+    }, { delayMs: FIRST_BACKUP_DELAY_MS });
 
     logger.info({ intervalHours: conf.storage.backupIntervalHours }, 'Automatic backups enabled');
-    schedule(60 * 1000);
 
     return {
         async stop() {
-            stopped = true;
-            if (timer) clearTimeout(timer);
+            scheduler.stopJob(BACKUP_JOB);
             if (activeBackup) {
                 try { await activeBackup; } catch (_) {}
             }

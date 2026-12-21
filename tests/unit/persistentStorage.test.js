@@ -20,7 +20,6 @@ function prepareVolume(root) {
             env: {
                 PATH: process.env.PATH,
                 NODE_ENV: 'production',
-                MEMORY_DB_TYPE: 'mysql',
                 MYSQL_HOST: 'mysql.example.invalid',
                 MYSQL_USER: 'metro_test',
                 MYSQL_PASSWORD: 'test-only-password',
@@ -55,7 +54,6 @@ function checkUploadPath(root) {
             env: {
                 PATH: process.env.PATH,
                 NODE_ENV: 'production',
-                MEMORY_DB_TYPE: 'mysql',
                 MYSQL_HOST: 'mysql.example.invalid',
                 MYSQL_USER: 'metro_test',
                 MYSQL_PASSWORD: 'test-only-password',
@@ -85,10 +83,10 @@ describe('persistent volume preflight', () => {
     test('creates and verifies the application data directories on the mounted volume', () => {
         const result = prepareVolume(tempRoot);
         expect(result.status).toBe(0);
-        for (const directory of ['uploads', 'sessions', 'backups']) {
+        for (const directory of ['uploads', 'backups']) {
             expect(fs.statSync(path.join(tempRoot, directory)).isDirectory()).toBe(true);
         }
-        expect(fs.readdirSync(tempRoot).sort()).toEqual(['backups', 'sessions', 'uploads']);
+        expect(fs.readdirSync(tempRoot).sort()).toEqual(['backups', 'uploads']);
     });
 
     test('fails startup when the configured mount path does not exist', () => {

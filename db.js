@@ -1,8 +1,7 @@
 const conf = require('./conf');
-const path = require('path');
-
+// Проект работает только на MySQL/MariaDB — поддержка SQLite полностью удалена.
 let dbWrapper = {
-    type: conf.dbType,
+    type: 'mysql',
     isReady: false,
     run: () => {},
     get: () => {},
@@ -20,366 +19,17 @@ function callbackToPromise(method, context, sql, params) {
     });
 }
 
-if (conf.dbType === 'sqlite') {
-    const sqlite3 = require('sqlite3').verbose();
-    const rawFilename = conf.sqlite.filename;
-    const dbPath = rawFilename === ':memory:' ? ':memory:' : path.resolve(__dirname, rawFilename);
-    const db = new sqlite3.Database(dbPath);
-    let sqliteTransactionQueue = Promise.resolve();
-
-    dbWrapper.run = function(sql, params, callback) {
-        if (typeof params === 'function') { callback = params; params = []; }
-        db.run(sql, params, function(err) {
-            if (callback) callback.call(this, err);
-        });
-    };
-    dbWrapper.get = function(sql, params, callback) {
-        if (typeof params === 'function') { callback = params; params = []; }
-        db.get(sql, params, callback);
-    };
-    dbWrapper.all = function(sql, params, callback) {
-        if (typeof params === 'function') { callback = params; params = []; }
-        db.all(sql, params, callback);
-    };
-    dbWrapper.close = function(callback) { db.close(callback); };
-    dbWrapper.end = function() {
-        return new Promise((resolve, reject) => { db.close(err => err ? reject(err) : resolve()); });
-    };
-    dbWrapper.backup = function(destination) {
-        return runSQLiteBackup(db, destination);
-    };
-    dbWrapper.transaction = function(work) {
-        const executeTransaction = async () => {
-            let transactionStarted = false;
-            try {
-                await callbackToPromise(db.run, db, 'BEGIN IMMEDIATE', []);
-                transactionStarted = true;
-                const tx = {
-                    run: async (sql, params = []) => {
-                        const out = await callbackToPromise(db.run, db, sql, params);
-                        return { ...out.result, changes: out.context.changes, lastID: out.context.lastID };
-                    },
-                    get: async (sql, params = []) => (await callbackToPromise(db.get, db, sql, params)).result,
-                    all: async (sql, params = []) => (await callbackToPromise(db.all, db, sql, params)).result
-                };
-                const result = await work(tx);
-                await callbackToPromise(db.run, db, 'COMMIT', []);
-                transactionStarted = false;
-                return result;
-            } catch (err) {
-                if (transactionStarted) {
-                    try { await callbackToPromise(db.run, db, 'ROLLBACK', []); } catch (_) {}
-                }
-                throw err;
-            }
-        };
-
-        // SQLite uses one connection here. Concurrent transactions on that
-        // connection otherwise interleave BEGIN statements and fail as nested.
-        const queuedTransaction = sqliteTransactionQueue.then(executeTransaction, executeTransaction);
-        sqliteTransactionQueue = queuedTransaction.then(() => undefined, () => undefined);
-        return queuedTransaction;
-    };
-
-    db.serialize(() => {
-        db.run('PRAGMA journal_mode=WAL');
-        db.run('PRAGMA synchronous=NORMAL');
-        db.run('PRAGMA cache_size=-65536');      // 64 MB page cache
-        db.run('PRAGMA temp_store=MEMORY');
-        db.run('PRAGMA mmap_size=268435456');    // 256 MB memory-mapped I/O
-        db.run('PRAGMA wal_autocheckpoint=1000');// checkpoint каждые 1000 страниц
-        db.run('PRAGMA busy_timeout=5000');      // ждём до 5 с вместо SQLITE_BUSY
-
-        db.run(`CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, email TEXT,
-            is_admin INTEGER DEFAULT 0, avatar TEXT DEFAULT '😶',
-            theme TEXT DEFAULT 'dark', language TEXT DEFAULT 'auto',
-            reset_token TEXT, reset_expires INTEGER
-        )`);
-
-        const neededUserCols = [
-            { name: 'email',             sql: "ALTER TABLE users ADD COLUMN email TEXT" },
-            { name: 'is_admin',          sql: "ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0" },
-            { name: 'avatar',            sql: "ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT '😶'" },
-            { name: 'theme',             sql: "ALTER TABLE users ADD COLUMN theme TEXT DEFAULT 'dark'" },
-            { name: 'language',          sql: "ALTER TABLE users ADD COLUMN language TEXT DEFAULT 'auto'" },
-            { name: 'reset_token',       sql: "ALTER TABLE users ADD COLUMN reset_token TEXT" },
-            { name: 'reset_expires',     sql: "ALTER TABLE users ADD COLUMN reset_expires INTEGER" },
-            { name: 'chat_muted_until',  sql: "ALTER TABLE users ADD COLUMN chat_muted_until INTEGER DEFAULT 0" },
-            { name: 'chat_violations',   sql: "ALTER TABLE users ADD COLUMN chat_violations INTEGER DEFAULT 0" },
-            { name: 'chat_disabled',     sql: "ALTER TABLE users ADD COLUMN chat_disabled INTEGER DEFAULT 0" },
-            { name: 'coins',             sql: "ALTER TABLE users ADD COLUMN coins INTEGER DEFAULT 0" },
-            { name: 'last_daily_bonus',  sql: "ALTER TABLE users ADD COLUMN last_daily_bonus TEXT DEFAULT NULL" },
-            { name: 'daily_streak',      sql: "ALTER TABLE users ADD COLUMN daily_streak INTEGER DEFAULT 0" },
-            { name: 'gender',            sql: "ALTER TABLE users ADD COLUMN gender TEXT DEFAULT NULL" },
-            { name: 'win_streak',        sql: "ALTER TABLE users ADD COLUMN win_streak INTEGER DEFAULT 0" },
-            { name: 'best_streak',       sql: "ALTER TABLE users ADD COLUMN best_streak INTEGER DEFAULT 0" },
-            // Рейтинговая система (Elo): база 1500, калибровка первые 10 матчей
-            { name: 'rating',            sql: "ALTER TABLE users ADD COLUMN rating INTEGER DEFAULT 1500" },
-            { name: 'rating_games',      sql: "ALTER TABLE users ADD COLUMN rating_games INTEGER DEFAULT 0" },
-            { name: 'peak_rating',       sql: "ALTER TABLE users ADD COLUMN peak_rating INTEGER DEFAULT 1500" },
-            { name: 'rating_win_streak', sql: "ALTER TABLE users ADD COLUMN rating_win_streak INTEGER DEFAULT 0" },
-            { name: 'rating_loss_streak', sql: "ALTER TABLE users ADD COLUMN rating_loss_streak INTEGER DEFAULT 0" }
-        ];
-        db.all('PRAGMA table_info(users)', [], (err, cols) => {
-            if (err || !cols) return;
-            const existing = new Set(cols.map(c => c.name));
-            neededUserCols.forEach(col => {
-                if (!existing.has(col.name)) db.run(col.sql);
-            });
-        });
-
-        db.run(`CREATE TABLE IF NOT EXISTS leaderboard (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
-            username TEXT NOT NULL,
-            category TEXT NOT NULL, score INTEGER NOT NULL, date DATETIME DEFAULT CURRENT_TIMESTAMP
-        )`);
-
-        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_cat_score ON leaderboard(category, score DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_score ON leaderboard(score DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_username ON leaderboard(username)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_category ON leaderboard(category)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_user ON leaderboard(user_id)');
-
-        // Idempotent upgrade: в старых базах у leaderboard нет user_id
-        db.all('PRAGMA table_info(leaderboard)', [], (err, cols) => {
-            if (err || !cols) return;
-            if (!cols.find(c => c.name === 'user_id')) {
-                db.run('ALTER TABLE leaderboard ADD COLUMN user_id INTEGER');
-                db.run('CREATE INDEX IF NOT EXISTS idx_leaderboard_user ON leaderboard(user_id)');
-            }
-        });
-
-        db.run(`CREATE TABLE IF NOT EXISTS user_card_stats (
-            user_id INTEGER, category TEXT, card_value INTEGER, matches INTEGER DEFAULT 1,
-            UNIQUE(user_id, category, card_value)
-        )`);
-
-        db.run(`CREATE TABLE IF NOT EXISTS game_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            player1_id INTEGER, player2_id INTEGER,
-            player1_name TEXT NOT NULL, player2_name TEXT NOT NULL,
-            player1_score INTEGER DEFAULT 0, player2_score INTEGER DEFAULT 0,
-            winner_id INTEGER, category TEXT,
-            is_bot_game INTEGER DEFAULT 0, bot_difficulty TEXT,
-            failed_flips INTEGER DEFAULT 0, max_combo INTEGER DEFAULT 0, grid_size INTEGER DEFAULT 6,
-            played_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )`);
-
-        const neededHistCols = [
-            { name: 'failed_flips', sql: 'ALTER TABLE game_history ADD COLUMN failed_flips INTEGER DEFAULT 0' },
-            { name: 'max_combo',    sql: 'ALTER TABLE game_history ADD COLUMN max_combo INTEGER DEFAULT 0' },
-            { name: 'grid_size',    sql: 'ALTER TABLE game_history ADD COLUMN grid_size INTEGER DEFAULT 6' }
-        ];
-        db.all('PRAGMA table_info(game_history)', [], (err, cols) => {
-            if (err || !cols) return;
-            const existing = new Set(cols.map(c => c.name));
-            neededHistCols.forEach(col => {
-                if (!existing.has(col.name)) db.run(col.sql);
-            });
-        });
-
-        db.run('CREATE INDEX IF NOT EXISTS idx_game_history_p1 ON game_history(player1_id, played_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_game_history_p2 ON game_history(player2_id, played_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_game_history_date ON game_history(played_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_card_stats_user_matches ON user_card_stats(user_id, matches DESC)');
-
-        db.run(`CREATE TABLE IF NOT EXISTS categories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, key_name TEXT UNIQUE NOT NULL,
-            display_name TEXT NOT NULL, emojis TEXT NOT NULL, image_url TEXT
-        )`, () => {
-            db.get('SELECT COUNT(*) as count FROM categories', (err, row) => {
-                if (row && row.count === 0) populateDefaultCategories(dbWrapper);
-            });
-            db.all('PRAGMA table_info(categories)', [], (err, cols) => {
-                if (err || !cols) return;
-                if (!cols.find(c => c.name === 'image_url')) db.run('ALTER TABLE categories ADD COLUMN image_url TEXT');
-                if (!cols.find(c => c.name === 'repr_emoji')) db.run('ALTER TABLE categories ADD COLUMN repr_emoji TEXT');
-            });
-        });
-
-        db.run(`CREATE TABLE IF NOT EXISTS user_achievements (
-            user_id INTEGER NOT NULL,
-            achievement_key TEXT NOT NULL,
-            achieved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(user_id, achievement_key)
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_achievements_user ON user_achievements(user_id)');
-
-        db.run(`CREATE TABLE IF NOT EXISTS user_quests (
-            user_id INTEGER NOT NULL,
-            quest_date TEXT NOT NULL,
-            quest_key TEXT NOT NULL,
-            progress INTEGER NOT NULL DEFAULT 0,
-            claimed INTEGER NOT NULL DEFAULT 0,
-            UNIQUE(user_id, quest_date, quest_key)
-        )`);
-
-        db.run(`CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('server_info', '')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('server_info_ts', '0')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('registration_admin_lock', '1')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('hint_limit', '3')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('hint_cost_reveal_one', '30')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('hint_cost_reveal_pair', '50')`);
-        db.run(`INSERT OR IGNORE INTO server_settings (key, value) VALUES ('hint_cost_extra_turn', '40')`);
-
-        db.run(`CREATE TABLE IF NOT EXISTS server_announcements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            text TEXT NOT NULL DEFAULT '',
-            coins_reward INTEGER DEFAULT 0,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )`);
-
-        db.run(`CREATE TABLE IF NOT EXISTS announcement_claims (
-            user_id INTEGER NOT NULL,
-            announcement_id INTEGER NOT NULL,
-            claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (user_id, announcement_id)
-        )`);
-
-        // История рейтинга: дельты Elo по матчам (графики, анти-фарм)
-        db.run(`CREATE TABLE IF NOT EXISTS rating_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            opponent_id INTEGER,
-            delta INTEGER NOT NULL,
-            new_rating INTEGER NOT NULL,
-            result TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_rating_history_user_time ON rating_history(user_id, created_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_rating_history_pair ON rating_history(user_id, opponent_id, created_at)');
-
-        // Плановые сбросы рейтинга (запускаются админом, переживают рестарт)
-        db.run(`CREATE TABLE IF NOT EXISTS rating_resets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            scheduled_at INTEGER NOT NULL,
-            status TEXT DEFAULT 'scheduled',
-            created_by INTEGER,
-            created_at INTEGER NOT NULL,
-            executed_at INTEGER
-        )`);
-
-        db.run(`CREATE TABLE IF NOT EXISTS friends (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            requester_id INTEGER NOT NULL,
-            addressee_id INTEGER NOT NULL,
-            status TEXT DEFAULT 'pending',
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(requester_id, addressee_id)
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_friends_requester ON friends(requester_id)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_friends_addressee ON friends(addressee_id)');
-
-        db.run(`CREATE TABLE IF NOT EXISTS direct_messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            sender_id INTEGER NOT NULL,
-            receiver_id INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            is_read INTEGER DEFAULT 0,
-            edited INTEGER DEFAULT 0,
-            reply_to INTEGER,
-            reply_name TEXT,
-            reply_text TEXT,
-            kind TEXT DEFAULT 'text',
-            sent_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_dm_conv ON direct_messages(sender_id, receiver_id)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_dm_recv ON direct_messages(receiver_id, is_read)');
-
-        // Idempotent upgrade: в старых базах у direct_messages нет edited/reply-колонок
-        db.all('PRAGMA table_info(direct_messages)', [], (err, cols) => {
-            if (err || !cols) return;
-            const existing = new Set(cols.map(c => c.name));
-            [
-                ['edited',     'ALTER TABLE direct_messages ADD COLUMN edited INTEGER DEFAULT 0'],
-                ['reply_to',   'ALTER TABLE direct_messages ADD COLUMN reply_to INTEGER'],
-                ['reply_name', 'ALTER TABLE direct_messages ADD COLUMN reply_name TEXT'],
-                ['reply_text', 'ALTER TABLE direct_messages ADD COLUMN reply_text TEXT'],
-                ['kind',        "ALTER TABLE direct_messages ADD COLUMN kind TEXT DEFAULT 'text'"],
-            ].forEach(([name, sql]) => {
-                if (!existing.has(name)) db.run(sql);
-            });
-        });
-
-        db.run(`CREATE TABLE IF NOT EXISTS user_categories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            username TEXT NOT NULL,
-            key_name TEXT UNIQUE NOT NULL,
-            display_name TEXT NOT NULL,
-            emojis TEXT NOT NULL,
-            image_url TEXT,
-            status TEXT DEFAULT 'pending',
-            submitted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            reviewed_by INTEGER,
-            reviewed_at DATETIME
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_user_categories_status ON user_categories(status)');
-        db.all('PRAGMA table_info(user_categories)', [], (err, cols) => {
-            if (err || !cols) return;
-            if (!cols.find(c => c.name === 'image_url')) db.run('ALTER TABLE user_categories ADD COLUMN image_url TEXT');
-            if (!cols.find(c => c.name === 'repr_emoji')) db.run('ALTER TABLE user_categories ADD COLUMN repr_emoji TEXT');
-        });
-
-        // Составные индексы для батчевых запросов достижений
-        db.run('CREATE INDEX IF NOT EXISTS idx_gh_p1_pvp ON game_history(player1_id, is_bot_game, played_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_gh_p2_pvp ON game_history(player2_id, is_bot_game, played_at DESC)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_gh_p1_cat ON game_history(player1_id, category)');
-        db.run('CREATE INDEX IF NOT EXISTS idx_gh_p2_cat ON game_history(player2_id, category)');
-
-        // ── Косметика / магазин ──────────────────────────────────────────────
-        const neededCosmeticCols = [
-            { name: 'active_card_skin',    sql: "ALTER TABLE users ADD COLUMN active_card_skin TEXT DEFAULT 'card_default'" },
-            { name: 'active_board_bg',     sql: "ALTER TABLE users ADD COLUMN active_board_bg TEXT DEFAULT 'bg_default'" },
-            { name: 'active_match_color',  sql: "ALTER TABLE users ADD COLUMN active_match_color TEXT DEFAULT 'color_blue'" },
-            { name: 'active_avatar_frame', sql: "ALTER TABLE users ADD COLUMN active_avatar_frame TEXT DEFAULT 'frame_none'" },
-            { name: 'active_title',        sql: "ALTER TABLE users ADD COLUMN active_title TEXT DEFAULT 'title_none'" },
-            { name: 'active_name_color',   sql: "ALTER TABLE users ADD COLUMN active_name_color TEXT DEFAULT 'name_default'" },
-        ];
-        db.all('PRAGMA table_info(users)', [], (err, cols) => {
-            if (err || !cols) return;
-            const existing = new Set(cols.map(c => c.name));
-            neededCosmeticCols.forEach(col => {
-                if (!existing.has(col.name)) db.run(col.sql);
-            });
-        });
-
-        db.run(`CREATE TABLE IF NOT EXISTS user_inventory (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            item_key TEXT NOT NULL,
-            purchased_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(user_id, item_key)
-        )`);
-        db.run('CREATE INDEX IF NOT EXISTS idx_inventory_user ON user_inventory(user_id)');
-
-        db.run(`CREATE TABLE IF NOT EXISTS shop_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            item_key TEXT UNIQUE NOT NULL,
-            category TEXT NOT NULL,
-            name TEXT NOT NULL,
-            price_mc INTEGER NOT NULL DEFAULT 0,
-            rarity TEXT DEFAULT 'common',
-            preview_data TEXT DEFAULT '{}',
-            is_active INTEGER DEFAULT 1
-        )`, () => populateDefaultShopItems(dbWrapper));
-    });
-
-    // Периодически подсказываем SQLite обновить статистику запросов (раз в час)
-    const _optimizeInterval = setInterval(() => {
-        db.run('PRAGMA optimize');
-    }, 60 * 60 * 1000);
-    if (_optimizeInterval.unref) _optimizeInterval.unref();
-
-} else if (conf.dbType === 'mysql') {
+{
     const mysql = require('mysql2');
-    const pool = mysql.createPool({ ...conf.mysql, waitForConnections: true, connectionLimit: 10, queueLimit: 0,
-        // Даты как строки ('YYYY-MM-DD', 'YYYY-MM-DD HH:MM:SS') — тот же формат,
-        // что хранила SQLite: сравнения дат в коде остаются строковыми.
+    const pool = mysql.createPool({ ...conf.mysql, waitForConnections: true,
+        // Лимит соединений можно переопределить окружением (тесты ставят 2,
+        // чтобы 18 последовательных наборов jest не исчерпали max_connections).
+        connectionLimit: Number(process.env.MYSQL_CONNECTION_LIMIT) || 10, queueLimit: 0,
+        // DECIMAL/SUM() как числа (как было в SQLite): mysql2 по умолчанию
+        // отдаёт DECIMAL строкой, а код сравнивает очки и монеты как числа.
+        decimalNumbers: true,
+        // Даты как строки ('YYYY-MM-DD', 'YYYY-MM-DD HH:MM:SS') — строковый формат
+        // дат используется в сравнениях по всему коду.
         dateStrings: true });
 
     dbWrapper.run = function(sql, params, callback) {
@@ -402,9 +52,7 @@ if (conf.dbType === 'sqlite') {
     dbWrapper.end = function() {
         return new Promise((resolve, reject) => { pool.end(err => err ? reject(err) : resolve()); });
     };
-    dbWrapper.backup = function() {
-        return Promise.reject(new Error('Use mysqldump for MySQL backups'));
-    };
+    // Бэкапы MySQL делает mysqldump (см. /usr/local/bin/memory-backup.sh)
     dbWrapper.transaction = function(work) {
         return new Promise((resolve, reject) => {
             pool.getConnection((connectionErr, connection) => {
@@ -704,9 +352,7 @@ function populateDefaultShopItems(dbAdapter) {
         ['name_violet', 'name_color', 'Violet Line', 320, 'epic', '{"color":"#c084fc","name_ru":"Фиолетовая линия","name_en":"Violet Line","description_ru":"Фиолетовый цвет имени для профиля и игры.","description_en":"A violet name color for your profile and games."}'],
     ];
 
-    const stmt = dbAdapter.type === 'mysql'
-        ? 'INSERT IGNORE INTO shop_items (item_key, category, name, price_mc, rarity, preview_data) VALUES (?, ?, ?, ?, ?, ?)'
-        : 'INSERT OR IGNORE INTO shop_items (item_key, category, name, price_mc, rarity, preview_data) VALUES (?, ?, ?, ?, ?, ?)';
+    const stmt = 'INSERT IGNORE INTO shop_items (item_key, category, name, price_mc, rarity, preview_data) VALUES (?, ?, ?, ?, ?, ?)';
     items.forEach(row => dbAdapter.run(stmt, row));
 }
 
@@ -722,13 +368,8 @@ function populateDefaultCategories(dbAdapter) {
         ['hearts', 'Сердца', '❤,🧡,💛,💚,💙,💜,🤎,🖤,🤍,💔,❣,💕,💞,💓,💗,💖,💘,💝']
     ];
 
-    if (dbAdapter.type === 'mysql') {
-        const placeholders = defaults.map(() => '(?, ?, ?)').join(', ');
-        dbAdapter.run(`INSERT INTO categories (key_name, display_name, emojis) VALUES ${placeholders}`, defaults.flat());
-    } else {
-        const stmt = 'INSERT INTO categories (key_name, display_name, emojis) VALUES (?, ?, ?)';
-        defaults.forEach(c => dbAdapter.run(stmt, c));
-    }
+    const placeholders = defaults.map(() => '(?, ?, ?)').join(', ');
+    dbAdapter.run(`INSERT INTO categories (key_name, display_name, emojis) VALUES ${placeholders}`, defaults.flat());
 }
 
 const REQUIRED_TABLES = [
@@ -746,7 +387,9 @@ const REQUIRED_TABLES = [
     'shop_items',
     'server_settings',
     'server_announcements',
-    'announcement_claims'
+    'announcement_claims',
+    'rating_history',
+    'rating_resets'
 ];
 
 const REQUIRED_COLUMNS = {
@@ -760,20 +403,6 @@ const REQUIRED_COLUMNS = {
     server_settings: ['key', 'value']
 };
 
-function runSQLiteBackup(database, destination) {
-    return new Promise((resolve, reject) => {
-        const backup = database.backup(destination);
-        const step = () => {
-            backup.step(-1, (err, done) => {
-                if (err) return reject(err);
-                if (done) return resolve(destination);
-                step();
-            });
-        };
-        step();
-    });
-}
-
 function queryAll(sql, params = []) {
     return new Promise((resolve, reject) => {
         dbWrapper.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []));
@@ -782,42 +411,25 @@ function queryAll(sql, params = []) {
 
 async function inspectSchema() {
     const placeholders = REQUIRED_TABLES.map(() => '?').join(', ');
-    let tableNames;
-    if (dbWrapper.type === 'sqlite') {
-        const rows = await queryAll(
-            `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${placeholders})`,
-            REQUIRED_TABLES
-        );
-        tableNames = new Set(rows.map(row => row.name));
-    } else if (dbWrapper.type === 'mysql') {
-        const rows = await queryAll(
-            `SELECT TABLE_NAME AS name
-             FROM INFORMATION_SCHEMA.TABLES
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${placeholders})`,
-            REQUIRED_TABLES
-        );
-        tableNames = new Set(rows.map(row => row.name));
-    } else {
-        throw new Error(`Unsupported database type: ${dbWrapper.type}`);
-    }
-
+    const rows = await queryAll(
+        `SELECT TABLE_NAME AS name
+         FROM INFORMATION_SCHEMA.TABLES
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${placeholders})`,
+        REQUIRED_TABLES
+    );
+    const tableNames = new Set(rows.map(row => row.name || row.TABLE_NAME));
     const missingTables = REQUIRED_TABLES.filter(name => !tableNames.has(name));
     if (missingTables.length) return { ready: false, missingTables, missingColumns: [] };
 
     const missingColumns = [];
     for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
-        let rows;
-        if (dbWrapper.type === 'sqlite') {
-            rows = await queryAll(`PRAGMA table_info(${table})`);
-        } else {
-            rows = await queryAll(
-                `SELECT COLUMN_NAME AS name
-                 FROM INFORMATION_SCHEMA.COLUMNS
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
-                [table]
-            );
-        }
-        const existing = new Set(rows.map(row => row.name || row.COLUMN_NAME));
+        const cols = await queryAll(
+            `SELECT COLUMN_NAME AS name
+             FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+            [table]
+        );
+        const existing = new Set(cols.map(row => row.name || row.COLUMN_NAME));
         for (const column of required) {
             if (!existing.has(column)) missingColumns.push(`${table}.${column}`);
         }
@@ -861,5 +473,10 @@ dbWrapper.waitForReady = function({ timeoutMs = 30000, retryMs = 100 } = {}) {
     });
     return readyWaitPromise;
 };
+
+// Версионированные миграции (migrations/NNN_*.sql): применяются один раз
+// после готовности базовой схемы, журнал — таблица schema_migrations.
+// Хук стоит в конце файла: waitForReady присваивается выше по коду.
+require('./db/migrator').schedule(dbWrapper);
 
 module.exports = dbWrapper;

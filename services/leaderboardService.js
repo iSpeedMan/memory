@@ -1,12 +1,14 @@
 const db = require('../db');
 const redis = require('./redis');
+const conf = require('../conf');
 const { sanitizePreviewData } = require('./shopService');
 const ratingService = require('./ratingService');
 
 const leaderboardCache = new Map();
 const cachedCategories = new Set();
-const LEADERBOARD_CACHE_TTL = 30000;
-const REDIS_TTL_SECONDS = 30;
+// TTL кэшей берутся из конфига (conf.cache) — тюнинг в одном месте
+const LEADERBOARD_CACHE_TTL = conf.cache.leaderboardMs;
+const REDIS_TTL_SECONDS = Math.max(1, Math.round(conf.cache.leaderboardMs / 1000));
 const REDIS_KEY = (cat) => `metro:lb:v2:${cat}`;
 
 function decorateLeaderboardRows(rows) {
@@ -63,6 +65,10 @@ function _queryRatingDB(callback) {
              LEFT JOIN shop_items frame ON frame.item_key = u.active_avatar_frame
              LEFT JOIN shop_items title ON title.item_key = u.active_title
              WHERE u.is_admin = 0
+             -- В топе только те, чей рейтинг реально менялся: есть записи в
+             -- rating_history. История не чистится при плановом сбросе, поэтому
+             -- игравшие до сброса остаются в рейтинге, а новички без матчей — нет.
+             AND EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = u.id)
              ORDER BY totalScore DESC, u.username ASC
              LIMIT 10`;
     db.all(query, [], (err, rows) => {

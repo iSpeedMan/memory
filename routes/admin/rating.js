@@ -14,6 +14,25 @@ const router = express.Router();
 
 const MAX_SCHEDULE_AHEAD_MS = 366 * 24 * 60 * 60 * 1000; // не дальше года
 
+// Предпросмотр планового сброса: сколько игроков и строк категорий затронет.
+// Показывается в админ-карточке до нажатия «Запланировать».
+router.get('/rating-reset/preview', isAdmin, (req, res) => {
+    db.get('SELECT COUNT(*) AS c FROM users WHERE is_admin = 0', [], (e1, uRow) => {
+        if (e1) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+        db.get('SELECT COUNT(*) AS c FROM leaderboard', [], (e2, lRow) => {
+            if (e2) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+            db.get('SELECT COUNT(DISTINCT user_id) AS c FROM rating_history', [], (e3, hRow) => {
+                if (e3) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+                res.json({
+                    players: Number(uRow?.c) || 0,
+                    leaderboardRows: Number(lRow?.c) || 0,
+                    playersWithHistory: Number(hRow?.c) || 0
+                });
+            });
+        });
+    });
+});
+
 router.get('/rating-reset', isAdmin, (req, res) => {
     db.get('SELECT id, scheduled_at, created_at FROM rating_resets WHERE status = ? ORDER BY id DESC LIMIT 1', ['scheduled'], (err, row) => {
         if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });

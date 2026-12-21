@@ -171,7 +171,7 @@ function updateWinStreaks(p1Id, p1Score, p2Id, p2Score, callback) {
             if (u.win) {
                 await tx.run(
                     `UPDATE users SET win_streak = COALESCE(win_streak, 0) + 1,
-                        best_streak = MAX(COALESCE(best_streak, 0), COALESCE(win_streak, 0) + 1)
+                        best_streak = GREATEST(COALESCE(best_streak, 0), COALESCE(win_streak, 0) + 1)
                      WHERE id = ?`,
                     [u.id]
                 );

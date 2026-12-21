@@ -65,6 +65,8 @@ async function startServer() {
 
         try {
             if (backupScheduler) await backupScheduler.stop();
+            // Общий шедулер фоновых задач (проверка сброса рейтинга и др.)
+            try { require('./services/scheduler').stopAll(); } catch (_) {}
             try { require('./websocket').cleanupIntervals(); } catch (_) {}
             // Принудительно закрываем WS-соединения: иначе io.close() ждёт,
             // пока клиенты сами отключатся, и срабатывает 10-секундный таймаут

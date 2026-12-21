@@ -32,6 +32,8 @@ npm-debug.log*
 # --- Temp / editor / OS junk ---
 *.tmp
 *.swp
+tmp-*
+*.tgz
 .replit
 .agents/
 attached_assets/

@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
 const db = require('../../db');
+const conf = require('../../conf');
 const { isAdmin, getLang } = require('../../middleware/auth');
 const cache = require('../../middleware/apiCache');
 const i18n = require('../../public/js/i18n.js');
@@ -51,7 +52,7 @@ function parseEmojiList(emojis) {
 }
 
 // ============ CATEGORIES ============
-router.get('/categories', isAdmin, cache.middleware('admin:categories', 60000), (req, res) => {
+router.get('/categories', isAdmin, cache.middleware('admin:categories', conf.cache.adminCategoriesMs), (req, res) => {
     db.all('SELECT * FROM categories', (err, rows) => res.json(err ? [] : rows));
 });
 
@@ -213,9 +214,7 @@ router.post('/custom-categories/:id/approve', isAdmin, (req, res) => {
     const lang = getLang(req);
     db.get('SELECT * FROM user_categories WHERE id = ? AND status = ?', [id, 'pending'], (err, row) => {
         if (err || !row) return res.status(404).json({ error: i18n.t('user_not_found', lang) });
-         db.run(db.type === 'mysql'
-             ? 'INSERT IGNORE INTO categories (key_name, display_name, emojis, image_url, repr_emoji) VALUES (?, ?, ?, ?, ?)'
-             : 'INSERT OR IGNORE INTO categories (key_name, display_name, emojis, image_url, repr_emoji) VALUES (?, ?, ?, ?, ?)',
+         db.run('INSERT IGNORE INTO categories (key_name, display_name, emojis, image_url, repr_emoji) VALUES (?, ?, ?, ?, ?)',
             [row.key_name, row.display_name, row.emojis, row.image_url || null, row.repr_emoji || null],
             (err2) => {
                 if (err2) return res.status(500).json({ error: i18n.t('database_error', lang) });

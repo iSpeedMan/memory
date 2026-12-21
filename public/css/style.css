@@ -4574,6 +4574,25 @@ body.theme-light .chat-spoiler.chat-spoiler-revealed { background: rgba(0, 0, 0,
 .rating-up { color: #4ade80; }
 .rating-down { color: #f87171; }
 .rating-zero { color: #94a3b8; }
+/* Последние рейтинговые матчи в профиле: строка чипсов с дельтами */
+.rating-history-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+}
+.rating-history-chip {
+    display: inline-block;
+    min-width: 34px;
+    text-align: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.12);
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.4;
+    cursor: default;
+}
 /* Рейтинг в VS-оверлее */
 .pre-game-rating {
     font-size: 1rem;

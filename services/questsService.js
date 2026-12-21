@@ -52,16 +52,9 @@ function updateProgress(userId, ctx, io) {
 
     updates.forEach(({ quest, value }) => {
         if (!quest || !(value > 0)) return;
-        let sql;
-        if (db.type === 'mysql') {
-            sql = quest.type === 'max'
-                ? 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = GREATEST(progress, VALUES(progress))'
-                : 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = progress + VALUES(progress)';
-        } else {
-            sql = quest.type === 'max'
-                ? 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, quest_date, quest_key) DO UPDATE SET progress = MAX(progress, excluded.progress)'
-                : 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, quest_date, quest_key) DO UPDATE SET progress = progress + excluded.progress';
-        }
+        const sql = quest.type === 'max'
+            ? 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = GREATEST(progress, VALUES(progress))'
+            : 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = progress + VALUES(progress)';
         db.run(sql, [userId, date, quest.key, value], (err) => {
             if (err) logger.warn({ err, userId, quest: quest.key }, 'quest progress update failed');
         });

@@ -450,6 +450,46 @@ const options = {
                 },
             },
 
+            '/leaderboard/me': {
+                get: {
+                    tags: ['Leaderboard'],
+                    summary: 'Своё место в рейтинге',
+                    description: 'Рейтинг, пик, число игр, лига и глобальное место. Игроки без единого рейтингового матча получают `rating: null` (клиент скрывает бейдж лиги).',
+                    responses: {
+                        200: { description: 'Данные текущего игрока', content: { 'application/json': { schema: { type: 'object', properties: { rating: { type: 'integer', nullable: true }, peak: { type: 'integer' }, games: { type: 'integer' }, rank: { type: 'integer', nullable: true }, total: { type: 'integer' }, leagueKey: { type: 'string' }, leagueEmoji: { type: 'string' } } } } } },
+                        401: { description: 'Не авторизован', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+            },
+
+            '/leaderboard/search': {
+                get: {
+                    tags: ['Leaderboard'],
+                    summary: 'Поиск игроков по имени для вкладки рейтинга',
+                    parameters: [
+                        { name: 'q', in: 'query', required: true, schema: { type: 'string' }, description: 'Подстрока имени (2+ символа)' },
+                    ],
+                    responses: {
+                        200: { description: 'До 10 совпадений с местом и лигой (игроки без матчей и админы исключены)', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, username: { type: 'string' }, avatar: { type: 'string' }, rating: { type: 'integer' }, rank: { type: 'integer' }, leagueKey: { type: 'string' }, leagueEmoji: { type: 'string' } } } } } } },
+                    },
+                },
+            },
+
+            '/leaderboard/history': {
+                get: {
+                    tags: ['Leaderboard'],
+                    summary: 'Последние рейтинговые матчи текущего игрока',
+                    description: 'Записи rating_history с дельтой Elo, новым рейтингом, итогом (win/loss/draw/abandon) и соперником.',
+                    parameters: [
+                        { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 }, description: 'Сколько записей вернуть' },
+                    ],
+                    responses: {
+                        200: { description: 'Список матчей (новые сверху)', content: { 'application/json': { schema: { type: 'object', properties: { history: { type: 'array', items: { type: 'object', properties: { delta: { type: 'integer' }, newRating: { type: 'integer' }, result: { type: 'string' }, at: { type: 'integer' }, opponentName: { type: 'string', nullable: true }, opponentAvatar: { type: 'string', nullable: true } } } } } } } } },
+                        401: { description: 'Не авторизован', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+            },
+
             '/friends': {
                 get: {
                     tags: ['Friends'],
@@ -790,6 +830,45 @@ const options = {
                         content: { 'application/json': { schema: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, coins_reward: { type: 'integer', default: 0 } } } } },
                     },
                     responses: { 200: { description: 'Создано', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } } },
+                },
+            },
+
+            '/admin/rating-reset': {
+                get: {
+                    tags: ['Admin'],
+                    summary: 'Активный плановый сброс рейтинга',
+                    responses: {
+                        200: { description: 'Текущий план или null', content: { 'application/json': { schema: { type: 'object', properties: { reset: { type: 'object', nullable: true, properties: { id: { type: 'integer' }, scheduledAt: { type: 'integer' } } } } } } } },
+                    },
+                },
+                post: {
+                    tags: ['Admin'],
+                    summary: 'Запланировать сброс рейтинга всем игрокам до 1500',
+                    description: 'Требует `scheduledAt` не раньше чем через минуту и не позже чем через год. Игроки получают баннер с отсчётом; в назначенный момент очки категорий сохраняются в страховочную таблицу и очищаются, публикуется анонс.',
+                    requestBody: {
+                        required: true,
+                        content: { 'application/json': { schema: { type: 'object', required: ['scheduledAt'], properties: { scheduledAt: { type: 'integer', description: 'Unix-время (мс) момента сброса' } } } } },
+                    },
+                    responses: {
+                        200: { description: 'План создан', content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' }, reset: { type: 'object', properties: { id: { type: 'integer' }, scheduledAt: { type: 'integer' } } } } } } } },
+                        400: { description: 'Некорректная дата', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+                delete: {
+                    tags: ['Admin'],
+                    summary: 'Отменить активный плановый сброс',
+                    responses: { 200: { description: 'Отменён', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } } },
+                },
+            },
+
+            '/admin/rating-reset/preview': {
+                get: {
+                    tags: ['Admin'],
+                    summary: 'Предпросмотр планового сброса',
+                    description: 'Сколько игроков и строк очков категорий затронет сброс. Показывается в админ-карточке до планирования.',
+                    responses: {
+                        200: { description: 'Счётчики затронутых данных', content: { 'application/json': { schema: { type: 'object', properties: { players: { type: 'integer' }, leaderboardRows: { type: 'integer' }, playersWithHistory: { type: 'integer' } } } } } },
+                    },
                 },
             },
 

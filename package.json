@@ -25,12 +25,6 @@
     "undici": "^6.28.1",
     "minimatch@^3.1.2": {
       "brace-expansion": "^1.1.21"
-    },
-    "connect-sqlite3": {
-      "brace-expansion": "^1.1.21",
-      "sqlite3": {
-        "brace-expansion": "^1.1.21"
-      }
     }
   },
   "dependencies": {
@@ -38,7 +32,6 @@
     "bcrypt": "^6.0.0",
     "compression": "^1.8.2",
     "connect-redis": "^9.0.0",
-    "connect-sqlite3": "^0.9.18",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.0",
@@ -54,7 +47,6 @@
     "rate-limit-redis": "^5.0.0",
     "redis": "^6.3.0",
     "socket.io": "^4.8.4",
-    "sqlite3": "^6.0.1",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1"
   },

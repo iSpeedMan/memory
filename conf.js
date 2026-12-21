@@ -8,7 +8,8 @@ function intEnv(name, fallback) {
 }
 
 const isProduction = env.NODE_ENV === 'production';
-const dbType = (env.MEMORY_DB_TYPE || env.DB_TYPE || 'sqlite').toLowerCase();
+// БД — только MySQL/MariaDB (поддержка SQLite удалена).
+const dbType = 'mysql';
 const baseUrl = env.BASE_URL ? env.BASE_URL.replace(/\/+$/, '') : null;
 const persistentDataDirValue = env.PERSISTENT_DATA_DIR || null;
 const persistentDataDir = persistentDataDirValue ? path.resolve(persistentDataDirValue) : null;
@@ -23,12 +24,6 @@ function isPathInside(parent, candidate) {
         (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
-if (!['sqlite', 'mysql'].includes(dbType)) {
-    throw new Error(`Unsupported database type: ${dbType}`);
-}
-if (isProduction && dbType !== 'mysql') {
-    throw new Error('MEMORY_DB_TYPE=mysql is required in production');
-}
 if (persistentDataDirValue && !path.isAbsolute(persistentDataDirValue)) {
     throw new Error('PERSISTENT_DATA_DIR must be an absolute mounted-volume path');
 }
@@ -59,7 +54,7 @@ if (baseUrl) {
 if (isProduction && !baseUrl) {
     throw new Error('BASE_URL must be configured in production');
 }
-if (dbType === 'mysql' && isProduction) {
+if (isProduction) {
     for (const name of ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_PASSWORD', 'MYSQL_DATABASE']) {
         if (!env[name]) throw new Error(`${name} must be configured for production MySQL`);
     }
@@ -91,10 +86,6 @@ module.exports = {
 
     dbType,
 
-    sqlite: {
-        filename: env.SQLITE_FILENAME || 'database.sqlite'
-    },
-
     mysql: {
         host: env.MYSQL_HOST || 'localhost',
         user: env.MYSQL_USER || 'db_user',
@@ -108,13 +99,6 @@ module.exports = {
         uploadsDir: persistentDataDir
             ? path.join(persistentDataDir, 'uploads')
             : path.join(__dirname, 'public', 'uploads'),
-        sessionsDir: persistentDataDir
-            ? path.join(persistentDataDir, 'sessions')
-            : __dirname,
-        sessionDbPath: path.join(
-            persistentDataDir ? path.join(persistentDataDir, 'sessions') : __dirname,
-            'sessions.sqlite'
-        ),
         backupDir,
         backupIntervalHours,
         backupRetentionDays: Math.max(1, intEnv('BACKUP_RETENTION_DAYS', 14))
@@ -122,6 +106,15 @@ module.exports = {
 
     redis: {
         url: env.REDIS_URL || null
+    },
+
+    // TTL кэшей (мс) — централизованно, тюнинг в одном месте.
+    // leaderboard — и Map/Redis кэш сервиса, и HTTP-кэш роута /api/leaderboard.
+    cache: {
+        leaderboardMs: intEnv('CACHE_LEADERBOARD_MS', 30000),
+        adminStatsMs: intEnv('CACHE_ADMIN_STATS_MS', 30000),
+        announcementsMs: intEnv('CACHE_ANNOUNCEMENTS_MS', 15000),
+        adminCategoriesMs: intEnv('CACHE_ADMIN_CATEGORIES_MS', 60000)
     },
 
     mail: {

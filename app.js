@@ -118,12 +118,14 @@ function createSessionStore() {
                 ttl: 86400
             });
         } catch (err) {
-            logger.warn({ err }, '[Redis] Session store setup failed, falling back to SQLite');
+            logger.warn({ err }, '[Redis] Session store setup failed, falling back to in-memory store');
         }
     }
-    const SQLiteStore = require('connect-sqlite3')(session);
-    logger.info('[Session] Using SQLite session store');
-    return new SQLiteStore({ db: 'sessions.sqlite', dir: conf.storage.sessionsDir });
+    // Фолбэк — встроенный MemoryStore express-session: сессии живут до
+    // рестарта процесса. Нормально только для разработки; в бою Redis
+    // обязателен, и стор выше всегда используется.
+    logger.warn('[Session] Using in-memory session store (dev only)');
+    return undefined;
 }
 
 const sessionMiddleware = session({

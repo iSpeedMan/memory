@@ -131,7 +131,7 @@ function applyMatch(p1Id, p1Score, p2Id, p2Score, callback) {
                             [pl.row.id, pl.opp.id, realDelta, newRating, RESULT_LABEL[s], now]
                         );
                         const lg = getLeague(newRating);
-                        out[String(pl.row.id)] = {
+                        const outRow = {
                             old: pl.row.rating,
                             new: newRating,
                             delta: realDelta,
@@ -139,6 +139,16 @@ function applyMatch(p1Id, p1Score, p2Id, p2Score, callback) {
                             leagueKey: lg.key,
                             leagueEmoji: lg.emoji,
                         };
+                        // Пересечение границы лиг — клиент покажет поздравление/понижение
+                        const oldLg = getLeague(pl.row.rating);
+                        if (oldLg.key !== lg.key) {
+                            outRow.leagueChanged = {
+                                direction: newRating > pl.row.rating ? 'up' : 'down',
+                                from: { key: oldLg.key, emoji: oldLg.emoji },
+                                to: { key: lg.key, emoji: lg.emoji },
+                            };
+                        }
+                        out[String(pl.row.id)] = outRow;
                     }
                     return { farmApplied, players: out };
                 }).then(res => callback(null, res)).catch(e3 => {
@@ -182,7 +192,20 @@ function applyAbandonLoss(leaverId, opponentId, callback) {
                 'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
                 [L.id, O ? O.id : null, newRating - L.rating, newRating, 'abandon', Date.now()]
             );
-            return { old: L.rating, new: newRating, delta: newRating - L.rating };
+            return {
+                old: L.rating, new: newRating, delta: newRating - L.rating,
+                // Лига могла смениться вниз — клиент покажет тост
+                leagueChanged: (() => {
+                    const oldLg = getLeague(L.rating);
+                    const newLg = getLeague(newRating);
+                    if (oldLg.key === newLg.key) return null;
+                    return {
+                        direction: 'down',
+                        from: { key: oldLg.key, emoji: oldLg.emoji },
+                        to: { key: newLg.key, emoji: newLg.emoji },
+                    };
+                })(),
+            };
         }).then(res => callback(null, res)).catch(e2 => {
             logger.warn({ err: e2 }, 'rating applyAbandonLoss failed');
             callback(e2, null);

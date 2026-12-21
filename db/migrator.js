@@ -1,0 +1,135 @@
+// Версионированные миграции схемы БД.
+// Файлы migrations/NNN_имя.sql применяются при старте строго по порядку
+// номеров; факт применения и контрольная сумма журналируются в таблице
+// schema_migrations — повторный запуск сервера ничего не применяет заново.
+// Ошибка миграции НЕ роняет сервер: файл остаётся «ожидающим» и будет
+// повторён при следующем рестарте (в журнале он не отмечен).
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const logger = require('../utils/logger');
+
+const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
+const BASELINE_FILE = '001_baseline.sql';
+
+// Единственный активный прогон на процесс: db.js планирует миграции при
+// require, globalSetup/тесты могут дождаться его через schedule(db).
+let pendingRun = null;
+
+function query(db, sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.run(sql, params, (err) => err ? reject(err) : resolve());
+    });
+}
+
+function queryRow(db, sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => err ? reject(err) : resolve(row || null));
+    });
+}
+
+function checksum(text) {
+    return crypto.createHash('sha1').update(text, 'utf8').digest('hex');
+}
+
+function listFiles() {
+    try {
+        return fs.readdirSync(MIGRATIONS_DIR)
+            .filter(f => /^\d{3}_[A-Za-z0-9_]+\.sql$/.test(f))
+            .sort();
+    } catch (err) {
+        logger.warn({ err, dir: MIGRATIONS_DIR }, 'Migrations directory unavailable — no migrations to run');
+        return [];
+    }
+}
+
+// Нарезка файла на операторы: строки-комментарии «--» выбрасываем, делим по «;».
+// Миграции пишутся простыми операторами, без «;» внутри строковых литералов.
+function splitStatements(sql) {
+    const withoutComments = sql.split(/\r?\n/).filter(line => !/^\s*--/.test(line)).join('\n');
+    return withoutComments.split(';').map(s => s.trim()).filter(Boolean);
+}
+
+async function runMigrations(db) {
+    const files = listFiles();
+    if (!files.length) return;
+
+    // Журнал применённых миграций
+    await query(db, `CREATE TABLE IF NOT EXISTS schema_migrations (
+        name VARCHAR(128) PRIMARY KEY,
+        checksum VARCHAR(40) NOT NULL,
+        applied_at BIGINT NOT NULL
+    )`);
+    const rows = await new Promise((resolve, reject) => {
+        db.all('SELECT name, checksum FROM schema_migrations', [], (err, r) => err ? reject(err) : resolve(r || []));
+    });
+    const applied = new Map(rows.map(r => [String(r.name), String(r.checksum)]));
+
+    // Автобазис: журнал пуст, а схема уже существует (обновление установки,
+    // развёрнутой до введения миграций) — помечаем базовую миграцию применённой,
+    // чтобы не «применять» историческую схему заново.
+    if (applied.size === 0) {
+        const usersTable = await queryRow(
+            db,
+            'SELECT 1 AS ok FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+            ['users']
+        );
+        if (usersTable) {
+            const baselinePath = path.join(MIGRATIONS_DIR, BASELINE_FILE);
+            try {
+                const content = fs.readFileSync(baselinePath, 'utf8');
+                await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
+                    [BASELINE_FILE, checksum(content), Date.now()]);
+                applied.set(BASELINE_FILE, checksum(content));
+                logger.info('Migrations: baseline marked applied (existing database)');
+            } catch (err) {
+                logger.warn({ err }, 'Migrations: baseline mark failed');
+            }
+        }
+    }
+
+    for (const file of files) {
+        let content;
+        try {
+            content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
+        } catch (err) {
+            logger.error({ err, file }, 'Migration file unreadable — skipping remaining migrations');
+            return;
+        }
+        const sum = checksum(content);
+        if (applied.has(file)) {
+            // Применённые файлы не должны редактироваться — предупреждаем о расхождении
+            if (applied.get(file) !== sum) {
+                logger.warn({ file }, 'Applied migration file changed on disk (checksum mismatch)');
+            }
+            continue;
+        }
+        const statements = splitStatements(content);
+        const startedAt = Date.now();
+        try {
+            for (const stmt of statements) await query(db, stmt);
+            await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
+                [file, sum, Date.now()]);
+            logger.info({ file, statements: statements.length, ms: Date.now() - startedAt }, 'Migration applied');
+        } catch (err) {
+            logger.error({ err, file }, 'Migration failed — will retry on next start');
+            return;
+        }
+    }
+}
+
+// Планируем применение после готовности базовой схемы (на свежей базе
+// CREATE TABLE из db.js уже в очереди пула — выполнятся раньше наших запросов).
+// Возвращает общий промис прогона: globalSetup может его дождаться и упасть,
+// если миграции сломаны; продовый вызов в db.js ошибку только логирует.
+function schedule(db) {
+    if (!pendingRun) {
+        pendingRun = db.waitForReady({ timeoutMs: 60000 }).then(() => runMigrations(db));
+    }
+    pendingRun.catch(err => logger.error({ err }, 'Migrations could not run'));
+    return pendingRun;
+}
+
+module.exports = { schedule, runMigrations };

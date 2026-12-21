@@ -117,4 +117,29 @@ describe('ratingService.applyMatch', () => {
         expect(res.players[String(a)].delta).toBe(0); // зажат полом
         expect(res.players[String(b)].delta).toBeGreaterThan(0);
     });
+
+    test('пересечение границы лиг попадает в результат матча', async () => {
+        const a = await createUser('elo_league_a');
+        const b = await createUser('elo_league_b');
+        // Проигравший с 1500 (Диспетчер) падает в 1480 (Машинист) — лига меняется
+        const res = await applyMatch(a, 0, b, 5);
+        const loser = res.players[String(a)];
+        const winner = res.players[String(b)];
+        expect(loser.leagueChanged).toEqual({
+            direction: 'down',
+            from: { key: 'league_dispatcher', emoji: '🎛️' },
+            to: { key: 'league_driver', emoji: '🚇' },
+        });
+        // Победитель остался в той же лиге — поля нет
+        expect(winner.leagueChanged).toBeUndefined();
+        // Победа на границе сверху: 1599 (Диспетчер) + дельта => лига выше
+        const c = await createUser('elo_league_c');
+        const d = await createUser('elo_league_d');
+        await run('UPDATE users SET rating = 1599, rating_games = 20 WHERE id = ?', [c]);
+        await run('UPDATE users SET rating = 1200, rating_games = 20 WHERE id = ?', [d]);
+        const res2 = await applyMatch(c, 5, d, 0);
+        const up = res2.players[String(c)];
+        expect(up.new).toBeGreaterThan(1599);
+        expect(up.leagueChanged).toMatchObject({ direction: 'up', to: { key: 'league_station_master' } });
+    });
 });

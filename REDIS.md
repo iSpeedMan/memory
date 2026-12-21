@@ -2,11 +2,11 @@
 
 ## Зачем Redis?
 
-Без Redis приложение полностью работоспособно — все данные хранятся в SQLite и памяти процесса. Redis — это **необязательный слой оптимизации**, который включается автоматически при наличии переменной `REDIS_URL`.
+Без Redis приложение полностью работоспособно — данные хранятся в MySQL, сессии — в памяти процесса. Redis — это **необязательный слой оптимизации**, который включается автоматически при наличии переменной `REDIS_URL`.
 
 | Что улучшает | Без Redis | С Redis |
 |---|---|---|
-| **Сессии пользователей** | SQLite (медленно, блокировки) | Redis Hash: ~0.1 мс, TTL-очистка автоматически |
+| **Сессии пользователей** | Память процесса (теряются при рестарте) | Redis Hash: ~0.1 мс, TTL-очистка автоматически |
 | **API-кэш** | In-memory L1 (только текущий инстанс) | L1 память + L2 Redis (общий между инстансами) |
 | **Таблица лидеров** | In-memory Map (теряется при рестарте) | Redis: шарится между инстансами, persist |
 | **История чата** | In-memory Map (теряется при рестарте) | Redis: переживает рестарты, TTL 24ч/1ч |
@@ -27,7 +27,7 @@
 ```
 Redis недоступен
     ↓
-[Сессии]            → connect-sqlite3 (SQLite-файл)
+[Сессии]            → память процесса (только dev)
 [API-кэш]           → только L1 in-memory (текущий инстанс)
 [Leaderboard]       → in-memory Map (кэш 30 сек)
 [История чата]      → in-memory Map (до рестарта)
@@ -81,7 +81,7 @@ metro:rs:{ns}:{id}              — WS-события, клики, кулдау�
     ↓ промах
 [L2] Redis GET metro:api:... — попадание? → ответ, заполняем L1
     ↓ промах
-[DB] SQLite / MySQL — результат → заполняем L2 → заполняем L1 → ответ
+[DB] MySQL — результат → заполняем L2 → заполняем L1 → ответ
 ```
 
 При обновлении данных сбрасываются оба уровня (`invalidateApiCache`).
@@ -236,8 +236,10 @@ REDIS_URL=redis://127.0.0.1:6379/1   # БД 1 для Metro Memory
 PORT=5000
 SESSION_SECRET=замените-на-64+-случайных-символа
 REDIS_URL=redis://127.0.0.1:6379/0
-MEMORY_DB_TYPE=sqlite
-SQLITE_FILENAME=database.sqlite
+MYSQL_HOST=localhost
+MYSQL_USER=db_user
+MYSQL_PASSWORD=пароль
+MYSQL_DATABASE=memorydb
 FIRST_ADMIN_USERNAME=admin
 FIRST_ADMIN_PASSWORD=admin123
 BCRYPT_ROUNDS=12
@@ -322,7 +324,7 @@ Metro Memory running on port 5000
 Если Redis недоступен:
 ```
 [Redis] Initial connection failed — fallback mode active: ...
-[Session] Using SQLite session store
+[Session] Using in-memory session store (dev only)
 Metro Memory running on port 5000
 ```
 
@@ -474,14 +476,9 @@ appendonly yes
 appendfsync everysec
 ```
 
-### Перейти обратно на SQLite сессии
+### Сессии не переживают рестарт без Redis
 
-Удалите или очистите `REDIS_URL`:
-```bash
-unset REDIS_URL
-node server.js
-# → [Session] Using SQLite session store
-```
+Без `REDIS_URL` сессии живут в памяти процесса и пропадают при рестарте — для боевого сервера задайте `REDIS_URL` (см. выше).
 
 ### API-кэш отдаёт устаревшие данные
 
