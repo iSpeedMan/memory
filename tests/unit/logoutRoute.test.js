@@ -98,4 +98,18 @@ describe('POST /logout', () => {
         // Отзыв анонимной сессии бессмыслен, но безвреден — не пишем
         expect(db.run).not.toHaveBeenCalled();
     });
+
+    test('стор сессий недоступен (req.session нет): 503 fail-closed без обращения к БД', () => {
+        // Redis лежит до того, что express-session не смог даже прочитать
+        // сессию: destroy звать не на чем, успех рапортовать нельзя
+        const res = makeRes();
+
+        handleLogout({ session: undefined, sessionID: 'sess-xyz-4' }, res);
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+        expect(res.clearCookie).not.toHaveBeenCalled();
+        expect(db.run).not.toHaveBeenCalled();
+        expect(disconnectSession).not.toHaveBeenCalled();
+    });
 });

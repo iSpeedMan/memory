@@ -11,6 +11,13 @@ module.exports = {
     setupFilesAfterEnv: ['./tests/afterEnv.js'],
     // Пулы mysql2 держат соединения открытыми — позволяем jest завершаться.
     forceExit: true,
+    // В гейте покрытия — критичные для целостности данных и безопасности
+    // модули (аудит 4/5). Сознательно НЕ включены: server.js (бутстрап-код —
+    // слушающий сокет, обработчики сигналов; покрывается integration-пробами
+    // и живыми drill'ами), services/redis.js (драйвер внешнего Redis —
+    // проверяется живыми drill'ами сбоя) и routes/auth.js (логин/регистрация/
+    // восстановление покрыты integration-тестами, но полное покрытие файла
+    // потребовало бы моков всей bcrypt-цепочки ради процентов).
     collectCoverageFrom: [
         'utils/**/*.js',
         'services/gameLogic.js',
@@ -20,6 +27,10 @@ module.exports = {
         'services/coinsService.js',
         'services/ratingService.js',
         'services/gameHistory.js',
+        'services/outboxService.js',
+        'services/finishJournal.js',
+        'websocket/auth.js',
+        'websocket/state/connections.js',
         'middleware/rateLimit.js',
         'middleware/csrf.js',
         'middleware/auth.js',
@@ -43,7 +54,14 @@ module.exports = {
         './services/gameHistory.js': { statements: 90, branches: 80, functions: 90, lines: 95 },
         './middleware/sessionRevocation.js': { statements: 100, branches: 100, functions: 100, lines: 100 },
         './db/migrator.js': { statements: 90, branches: 75, functions: 90, lines: 90 },
-        './utils/rateStore.js': { statements: 95, branches: 80, functions: 100, lines: 95 }
+        './utils/rateStore.js': { statements: 95, branches: 80, functions: 100, lines: 95 },
+        // Аудит 4/5: durable-журнал финишей, transactional outbox, WS-авторизация
+        // хендшейка и распределённое состояние соединений (комнаты сессий,
+        // отключение устройств) — обязательные участники гейта.
+        './services/outboxService.js': { statements: 85, branches: 65, functions: 80, lines: 90 },
+        './services/finishJournal.js': { statements: 80, branches: 60, functions: 90, lines: 85 },
+        './websocket/auth.js': { statements: 100, branches: 90, functions: 100, lines: 100 },
+        './websocket/state/connections.js': { statements: 90, branches: 75, functions: 90, lines: 90 }
     },
     testTimeout: 10000,
     clearMocks: true

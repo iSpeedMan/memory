@@ -2,17 +2,22 @@
   "name": "memory",
   "version": "1.0.0",
   "description": "Memory",
-  "license": "ISC",
+  "license": "MIT",
   "author": "",
   "type": "commonjs",
   "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
     "build": "node scripts/build.js",
     "backup": "node scripts/backup.js",
     "test": "jest",
     "test:coverage": "jest --coverage",
-    "test:watch": "jest --watch"
+    "test:watch": "jest --watch",
+    "audit:security": "npm audit --omit=dev",
+    "verify:restore": "sh scripts/verify-restore.sh"
   },
   "overrides": {
     "tar": "^7.5.22",

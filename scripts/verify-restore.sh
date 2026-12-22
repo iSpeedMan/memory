@@ -1,11 +1,22 @@
 #!/bin/sh
-# Проверка восстановимости бэкапа Metro Memory (этап 3 стабилизации).
-# Разворачивает свежий (или указанный) дамп во временную базу memorydb_verify
-# и сверяет с боевой: архив распаковывается целиком, число таблиц, записей
-# schema_migrations и строк users совпадают. Битый/неполный дамп — ненулевой
-# код выхода и запись в журнал. Временная база удаляется при любом исходе.
+# Проверка восстановимости бэкапа Metro Memory (этап 3 стабилизации, аудит 5).
 #
-# Использование: verify-restore.sh [файл.sql.gz]   (без аргумента — свежий дамп)
+# Два режима:
+#   1) директория бэкапа scripts/backup.js (backup-*/ с database.sql и
+#      manifest.json) — ПОЛНАЯ проверка: структура БД, содержимое критичных
+#      таблиц против снимка из manifest (снимок сделан в момент дампа — нет
+#      гонки с живым трафиком), целостность копии uploads по sha256 из manifest;
+#   2) голый дамп .sql.gz (cron-дампы /var/backups/memory) — структурная
+#      проверка: состав таблиц, имена миграций, users.
+#
+# Разворачивает дамп во временную базу memorydb_verify и сверяет с боевой.
+# Битый/неполный дамп — ненулевой код выхода и запись в журнал. Временная
+# база и файлы удаляются при любом исходе.
+#
+# Использование:
+#   verify-restore.sh [файл.sql.gz | каталог-бэкапа]
+#   (без аргумента — свежий backup-*/ из BACKUP_DIR, при его отсутствии —
+#   свежий memorydb-*.sql.gz)
 # Установка: cp scripts/verify-restore.sh /usr/local/bin/ && chmod +x /usr/local/bin/verify-restore.sh
 # Запускать от root: доступ к mysql — тот же, что у memory-backup.sh.
 set -u
@@ -13,57 +24,199 @@ set -u
 REAL_DB="${DB_NAME:-memorydb}"
 VERIFY_DB="memorydb_verify"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/memory}"
+# Каталог бэкапов приложения (scripts/backup.js): по умолчанию <репозиторий>/backups
+# (скрипт лежит в <репозиторий>/scripts). При установке в /usr/local/bin задаётся
+# явно: VERIFY_APP_BACKUP_DIR=/var/www/memory/backups
+SCRIPT_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
+APP_BACKUP_DIR="${VERIFY_APP_BACKUP_DIR:-${SCRIPT_DIR:-}/../backups}"
+CRITICAL_TABLES="${CRITICAL_TABLES:-users game_history leaderboard rating_history user_quests user_card_stats}"
 LOG="${LOG:-/var/log/memory-verify.log}"
 STAMP=$(date +%Y-%m-%d_%H:%M:%S)
+TMP_SQL=""
+TMP_MANIFEST=""
 
 log() { echo "[$STAMP] $*" >> "$LOG"; }
+cleanup() {
+    [ -n "$TMP_SQL" ] && rm -f "$TMP_SQL"
+    [ -n "$TMP_MANIFEST" ] && rm -f "$TMP_MANIFEST" "$TMP_MANIFEST.files"
+    mysql -e "DROP DATABASE IF EXISTS $VERIFY_DB;" 2>/dev/null
+}
+trap cleanup EXIT INT TERM
 
-# Дамп: из аргумента или самый свежий
-DUMP="${1:-}"
-if [ -z "$DUMP" ]; then
-  DUMP=$(ls -1t "$BACKUP_DIR"/memorydb-*.sql.gz 2>/dev/null | head -n 1)
-fi
-if [ -z "$DUMP" ] || [ ! -s "$DUMP" ]; then
-  log "FAILED: дамп не найден ($BACKUP_DIR)"
-  exit 1
+fail() {
+    log "FAILED: $*"
+    exit 1
+}
+
+# ---------- выбор источника ----------
+ARG="${1:-}"
+MODE=""
+if [ -n "$ARG" ] && [ -d "$ARG" ]; then
+    MODE="dir"; BACKUP_ROOT="$ARG"
+elif [ -n "$ARG" ] && [ -f "$ARG" ]; then
+    MODE="dump"; DUMP="$ARG"
+else
+    # Без аргумента: приоритет — свежий бэкап приложения (полная проверка),
+    # затем свежий backup-* из BACKUP_DIR, затем свежий .sql.gz cron-дампов
+    for CAND_BASE in "$APP_BACKUP_DIR" "$BACKUP_DIR"; do
+        CAND=$(ls -1dt "$CAND_BASE"/backup-* 2>/dev/null | head -n 1)
+        if [ -n "$CAND" ] && [ -f "$CAND/database.sql" ] && [ -f "$CAND/manifest.json" ]; then
+            MODE="dir"; BACKUP_ROOT="$CAND"
+            break
+        fi
+    done
+    if [ "$MODE" != "dir" ]; then
+        MODE="dump"
+        DUMP=$(ls -1t "$BACKUP_DIR"/memorydb-*.sql.gz 2>/dev/null | head -n 1)
+    fi
 fi
 
-# Распаковка в отдельный файл: gunzip в пайпе с mysql спрятал бы битый архив
-# (mysql мог бы успеть импортировать усечённый префикс без ошибки)
-SQL=$(mktemp /tmp/verify-restore.XXXXXXX)
-trap 'rm -f "$SQL"' EXIT
-if ! gunzip -c "$DUMP" > "$SQL" 2>/dev/null; then
-  log "FAILED: gzip-архив повреждён: $DUMP"
-  exit 1
+if [ "$MODE" = "dir" ]; then
+    SQL="$BACKUP_ROOT/database.sql"
+    MANIFEST="$BACKUP_ROOT/manifest.json"
+    LABEL="$BACKUP_ROOT"
+    [ -s "$SQL" ] || fail "в каталоге бэкапа нет database.sql: $BACKUP_ROOT"
+    [ -s "$MANIFEST" ] || fail "в каталоге бэкапа нет manifest.json: $BACKUP_ROOT"
+else
+    if [ -z "${DUMP:-}" ] || [ ! -s "$DUMP" ]; then
+        fail "дамп не найден ($BACKUP_DIR)"
+    fi
+    LABEL="$DUMP"
+    # Распаковка в отдельный файл: gunzip в пайпе с mysql спрятал бы битый
+    # архив (mysql успел бы импортировать усечённый префикс без ошибки)
+    TMP_SQL=$(mktemp /tmp/verify-restore.XXXXXXX)
+    if ! gunzip -c "$DUMP" > "$TMP_SQL" 2>/dev/null; then
+        fail "gzip-архив повреждён: $DUMP"
+    fi
+    SQL="$TMP_SQL"
 fi
 
-# Временная база с нуля
+# ---------- восстановление во временную базу ----------
 if ! mysql -e "DROP DATABASE IF EXISTS $VERIFY_DB; CREATE DATABASE $VERIFY_DB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;" 2>/dev/null; then
-  log "FAILED: не удалось создать базу $VERIFY_DB"
-  exit 1
+    fail "не удалось создать базу $VERIFY_DB"
 fi
-
 if ! mysql "$VERIFY_DB" < "$SQL" 2>/dev/null; then
-  log "FAILED: импорт дампа упал: $DUMP"
-  mysql -e "DROP DATABASE IF EXISTS $VERIFY_DB;" 2>/dev/null
-  exit 1
+    fail "импорт дампа упал: $LABEL"
 fi
 
-count_tables() { mysql -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$1';" 2>/dev/null; }
-REAL_TABLES=$(count_tables "$REAL_DB")
-VERIFY_TABLES=$(count_tables "$VERIFY_DB")
-REAL_MIGR=$(mysql -N -e "SELECT COUNT(*) FROM $REAL_DB.schema_migrations;" 2>/dev/null)
-VERIFY_MIGR=$(mysql -N -e "SELECT COUNT(*) FROM $VERIFY_DB.schema_migrations;" 2>/dev/null)
-REAL_USERS=$(mysql -N -e "SELECT COUNT(*) FROM $REAL_DB.users;" 2>/dev/null)
-VERIFY_USERS=$(mysql -N -e "SELECT COUNT(*) FROM $VERIFY_DB.users;" 2>/dev/null)
+# ---------- структурные проверки (оба режима) ----------
+# Состав таблиц и имена миграций сверяем ХЕШАМИ ОТСОРТИРОВАННЫХ СПИСКОВ,
+# а не только количеством: пропавшая таблица при совпавшем суммарном числе
+# не пройдёт.
+table_list_hash() { mysql -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$1' ORDER BY table_name;" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+migr_list_hash() { mysql -N -e "SELECT name FROM $1.schema_migrations ORDER BY name;" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+row_count() { mysql -N -e "SELECT COUNT(*) FROM $1.$2;" 2>/dev/null; }
 
-mysql -e "DROP DATABASE IF EXISTS $VERIFY_DB;" 2>/dev/null
+REAL_TABLES=$(table_list_hash "$REAL_DB")
+VERIFY_TABLES=$(table_list_hash "$VERIFY_DB")
+REAL_MIGR=$(migr_list_hash "$REAL_DB")
+VERIFY_MIGR=$(migr_list_hash "$VERIFY_DB")
+REAL_USERS=$(row_count "$REAL_DB" users)
+VERIFY_USERS=$(row_count "$VERIFY_DB" users)
 
-if [ -z "$VERIFY_TABLES" ] || [ "$REAL_TABLES" != "$VERIFY_TABLES" ] \
-   || [ -z "$VERIFY_MIGR" ] || [ "$REAL_MIGR" != "$VERIFY_MIGR" ] \
-   || [ -z "$VERIFY_USERS" ] || [ "$VERIFY_USERS" = "0" ] || [ "$REAL_USERS" != "$VERIFY_USERS" ]; then
-  log "FAILED: $DUMP tables=$VERIFY_TABLES/$REAL_TABLES migrations=$VERIFY_MIGR/$REAL_MIGR users=$VERIFY_USERS/$REAL_USERS"
-  exit 1
+if [ -z "$VERIFY_TABLES" ] || [ "$REAL_TABLES" != "$VERIFY_TABLES" ]; then
+    fail "$LABEL (состав таблиц: $VERIFY_TABLES/$REAL_TABLES)"
+fi
+if [ -z "$VERIFY_MIGR" ] || [ "$REAL_MIGR" != "$VERIFY_MIGR" ]; then
+    fail "$LABEL (миграции: $VERIFY_MIGR/$REAL_MIGR)"
+fi
+if [ -z "$VERIFY_USERS" ] || [ "$VERIFY_USERS" = "0" ] || [ "$REAL_USERS" != "$VERIFY_USERS" ]; then
+    fail "$LABEL (users: $VERIFY_USERS/$REAL_USERS)"
 fi
 
-log "ok -> $DUMP tables=$VERIFY_TABLES migrations=$VERIFY_MIGR users=$VERIFY_USERS"
+# ---------- режим директории: сверка с manifest ----------
+if [ "$MODE" = "dir" ]; then
+    # manifest.json разбирается node'ом в плоские строки с табами:
+    #   TBL<TAB>таблица<TAB>строки<TAB>checksum
+    #   MIG<TAB>имя_миграции
+    #   FILE<TAB>путь<TAB>sha256
+    #   UPCOUNT<TAB>число
+    TMP_MANIFEST=$(mktemp /tmp/verify-manifest.XXXXXXX)
+    if ! node -e '
+const fs = require("fs");
+const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const dbm = m.database || {};
+const hasSnapshot = dbm.tables && Object.keys(dbm.tables).length > 0;
+console.log("HASDB\t" + (hasSnapshot ? "1" : "0"));
+for (const t of Object.keys(dbm.tables || {})) {
+    const i = dbm.tables[t];
+    console.log("TBL\t" + t + "\t" + (i.rows === null || i.rows === undefined ? "" : i.rows) +
+        "\t" + (i.checksum === null || i.checksum === undefined ? "" : i.checksum));
+}
+for (const n of dbm.schemaMigrations || []) console.log("MIG\t" + n);
+if (m.uploads) {
+    for (const f of m.uploads.files || []) console.log("FILE\t" + f.path + "\t" + f.sha256);
+    console.log("UPCOUNT\t" + (m.uploads.count === undefined ? (m.uploads.files || []).length : m.uploads.count));
+}
+' "$MANIFEST" > "$TMP_MANIFEST" 2>/dev/null; then
+        fail "manifest.json не читается: $MANIFEST"
+    fi
+
+    # Старые manifest (до аудита 5) без снимка БД: сверяем только структуру
+    # и uploads, содержимое таблиц сверить не с чем
+    if [ "$(awk -F'\t' '$1 == "HASDB" { print $2 }' "$TMP_MANIFEST")" != "1" ]; then
+        log "WARN: $LABEL (manifest без снимка данных — устаревший формат, сверка содержимого пропущена)"
+        log "ok -> $LABEL tables_ok migrations_ok users=$VERIFY_USERS legacy_manifest"
+        exit 0
+    fi
+
+    # Миграции: список восстановленной базы = списку из manifest
+    MIG_EXPECT=$(awk -F'\t' '$1 == "MIG" { print $2 }' "$TMP_MANIFEST" | sort | sha256sum | cut -d' ' -f1)
+    MIG_ACTUAL=$(mysql -N -e "SELECT name FROM $VERIFY_DB.schema_migrations ORDER BY name;" 2>/dev/null | sort | sha256sum | cut -d' ' -f1)
+    if [ "$MIG_EXPECT" != "$MIG_ACTUAL" ]; then
+        fail "$LABEL (миграции в дампе не совпадают с manifest)"
+    fi
+
+    # Критичные таблицы: строки и контрольные суммы против снимка
+    for TBL in $CRITICAL_TABLES; do
+        EXPECT_ROWS=$(awk -F'\t' -v t="$TBL" '$1 == "TBL" && $2 == t { print $3 }' "$TMP_MANIFEST")
+        if [ -z "$EXPECT_ROWS" ]; then
+            # Данных нет в снимке (сбой диагностики при бэкапе) — не молчим
+            log "WARN: $LABEL (в manifest нет данных по $TBL — сверка содержимого пропущена)"
+            continue
+        fi
+        ACTUAL_ROWS=$(row_count "$VERIFY_DB" "$TBL")
+        if [ -z "$ACTUAL_ROWS" ]; then
+            fail "$LABEL (таблица $TBL отсутствует в восстановленной базе)"
+        fi
+        if [ "$ACTUAL_ROWS" != "$EXPECT_ROWS" ]; then
+            fail "$LABEL ($TBL: строк $ACTUAL_ROWS, в manifest — $EXPECT_ROWS)"
+        fi
+        EXPECT_SUM=$(awk -F'\t' -v t="$TBL" '$1 == "TBL" && $2 == t { print $4 }' "$TMP_MANIFEST")
+        if [ -n "$EXPECT_SUM" ]; then
+            ACTUAL_SUM=$(mysql -N -e "CHECKSUM TABLE \`$VERIFY_DB\`.\`$TBL\`;" 2>/dev/null | awk '{print $NF}')
+            if [ "$ACTUAL_SUM" != "$EXPECT_SUM" ]; then
+                fail "$LABEL ($TBL: контрольная сумма содержимого не совпала: $ACTUAL_SUM != $EXPECT_SUM)"
+            fi
+        fi
+    done
+
+    # Загруженные файлы: sha256 каждой копии против manifest + общее число
+    UPCOUNT=$(awk -F'\t' '$1 == "UPCOUNT" { print $2 }' "$TMP_MANIFEST")
+    if [ -n "$UPCOUNT" ]; then
+        UPLOADS_DIR="$BACKUP_ROOT/uploads"
+        [ -d "$UPLOADS_DIR" ] || fail "$LABEL (в manifest есть uploads, каталога нет)"
+        DISK_COUNT=$(find "$UPLOADS_DIR" -type f 2>/dev/null | wc -l)
+        if [ "$DISK_COUNT" != "$UPCOUNT" ]; then
+            fail "$LABEL (uploads: файлов на диске $DISK_COUNT, в manifest — $UPCOUNT)"
+        fi
+        awk -F'\t' '$1 == "FILE" { print $2 "\t" $3 }' "$TMP_MANIFEST" > "$TMP_MANIFEST.files"
+        BAD=""
+        while IFS="$(printf '\t')" read -r REL SUM; do
+            ACT=$(sha256sum "$UPLOADS_DIR/$REL" 2>/dev/null | cut -d' ' -f1)
+            if [ -z "$ACT" ] || [ "$ACT" != "$SUM" ]; then
+                BAD="$BAD $REL"
+            fi
+        done < "$TMP_MANIFEST.files"
+        rm -f "$TMP_MANIFEST.files"
+        if [ -n "$BAD" ]; then
+            fail "$LABEL (uploads: контрольные суммы не совпали:$BAD)"
+        fi
+    fi
+
+    log "ok -> $LABEL tables_ok migrations_ok users=$VERIFY_USERS critical_data_ok uploads=${UPCOUNT:-0}"
+else
+    log "ok -> $LABEL tables_ok migrations_ok users=$VERIFY_USERS"
+fi
+
+exit 0

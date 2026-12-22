@@ -57,6 +57,16 @@ async function startServer() {
             adapterState.setReady(true);
             logger.info('[Redis] Socket.IO Redis adapter enabled (horizontal scaling ready)');
         } catch (err) {
+            if (conf.socketio.redisRequired) {
+                // Аудит 5: multi-instance без adapter недопустим — события не
+                // ходят между инстансами даже при «здоровом» основном клиенте
+                // Redis. Падаем на старте (как при REDIS_REQUIRED без Redis):
+                // supervise перезапустит процесс, мониторинг увидит crash-loop,
+                // вместо тихой деградации, которую заметили бы только игроки.
+                logger.fatal({ err }, '[Redis] Socket.IO adapter required but setup failed — refusing to start');
+                if (_ioSubClient) { try { _ioSubClient.destroy(); } catch (_) {} }
+                process.exit(1);
+            }
             logger.warn({ err }, '[Redis] Socket.IO adapter setup failed, using default in-memory adapter');
             adapterState.setReady(false);
             if (_ioSubClient) { try { _ioSubClient.destroy(); } catch (_) {} }

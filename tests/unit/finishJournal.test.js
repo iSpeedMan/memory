@@ -50,6 +50,36 @@ afterAll(() => {
 });
 
 describe('finishJournal: запись и дочитывание', () => {
+    // Регрессия drill 22.12: attempt() зовёт все onDone через cb(null, res),
+    // а defaultOnDone объявлялся как function(res) — получал null и ронял
+    // блок монет (kick() не выполнялся). Проверяем recovery-путь целиком.
+    test('recover(): defaultOnDone шлёт coinsUpdate игрокам и kick() outbox', async () => {
+        const { setIo } = require('../../websocket/state/connections');
+        const outboxService = require('../../services/outboxService');
+        const emitted = [];
+        setIo({ to: room => ({ emit: (ev, payload) => emitted.push([room, ev, payload]) }) });
+
+        const payload = PAYLOAD();
+        fs.writeFileSync(journalFile,
+            JSON.stringify({ finishKey: payload.finishKey, addedAt: Date.now(), data: payload }) + '\n');
+
+        finishJournal.recover();
+        expect(finishJournal.pendingCount()).toBe(1);
+
+        // Запись «доходит до БД»: res с монетами — как из реального addGameResult
+        addGameResult.mockImplementation((data, cb) => cb(null, {
+            gameId: 11,
+            coins: [{ userId: 5, balance: 42, delta: 30, reason: 'win' }]
+        }));
+        await sleep(30);
+
+        expect(emitted).toContainEqual(['user_5', 'coinsUpdate', { coins: 42, delta: 30, reason: 'win' }]);
+        expect(outboxService.kick).toHaveBeenCalled();
+        // Журнал опустошён после успешной записи
+        expect(readLines()).toHaveLength(0);
+        setIo(null);
+    });
+
     test('defer пишет payload на диск ДО первой попытки', () => {
         addGameResult.mockImplementation(() => {}); // колбэк не зовём — попытка «висит»
         const payload = PAYLOAD();

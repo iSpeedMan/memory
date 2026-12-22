@@ -6,6 +6,7 @@ require('dotenv').config();
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const conf = require('../conf');
@@ -17,8 +18,67 @@ const projectRoot = path.resolve(__dirname, '..');
 const backupRoot = conf.storage.backupDir;
 const retentionDays = conf.storage.backupRetentionDays;
 
+// Критичные таблицы для снимка содержимого (аудит 5): verify-restore сверяет
+// восстановленный дамп с этими числами/контрольными суммами из manifest.json.
+// Список — эталонные данные аккаунтов и матчей; event_outbox/revoked_sessions
+// сознательно не включены (транзитные, меняются сами).
+const CRITICAL_TABLES = [
+    'users',
+    'game_history',
+    'leaderboard',
+    'rating_history',
+    'user_quests',
+    'user_card_stats'
+];
+
 function timestamp() {
     return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
+const getOne = (sql, params = []) => new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => err ? reject(err) : resolve(row || null));
+});
+const getAll = (sql, params = []) => new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []));
+});
+
+/**
+ * Снимок содержимого критичных таблиц НА МОМЕНТ ПЕРЕД дампом.
+ *
+ * mysqldump --single-transaction фиксирует снапшот InnoDB на старте чтения,
+ * поэтому подсчёт сразу перед дампом согласован с ним: записи, появившиеся
+ * между подсчётом и стартом дампа, попадут в дамп (verify увидит расхождение
+ * «больше»), записи во время дампа — не попадут никуда (согласованы).
+ * Окно гонки — миллисекунды между запросами и стартом mysqldump.
+ */
+async function snapshotDatabase() {
+    const tables = {};
+    for (const table of CRITICAL_TABLES) {
+        try {
+            const row = await getOne(`SELECT COUNT(*) AS c FROM \`${table}\``);
+            tables[table] = { rows: Number(row ? row.c : 0), checksum: null };
+        } catch (err) {
+            // Таблицы может не быть (свежая установка до миграций) — не роняем
+            // бэкап из-за диагностики: отсутствие таблицы поймает verify
+            tables[table] = { rows: null, checksum: null, error: err.message };
+        }
+    }
+    // CHECKSUM TABLE — контрольная сумма содержимого (порядок строк не важен).
+    // Для пустых/отсутствующих таблиц MariaDB вернёт NULL.
+    try {
+        const list = CRITICAL_TABLES.map(t => `\`${t}\``).join(', ');
+        const rows = await getAll(`CHECKSUM TABLE ${list}`);
+        for (const row of rows) {
+            const name = String(row.Table || '').split('.').pop().replace(/`/g, '');
+            if (tables[name]) tables[name].checksum = row.Checksum === null ? null : String(row.Checksum);
+        }
+    } catch (_) { /* отсутствие контрольных сумм не делает бэкап непригодным */ }
+    let schemaMigrations = [];
+    try {
+        const rows = await getAll('SELECT name FROM schema_migrations ORDER BY name');
+        schemaMigrations = rows.map(r => r.name);
+    } catch (_) { /* свежая установка без журнала миграций */ }
+    return { tables, schemaMigrations };
 }
 
 async function runMySqlDump(destination) {
@@ -80,6 +140,31 @@ async function copyUploads(targetDir) {
     return true;
 }
 
+/**
+ * Контрольные суммы загруженных файлов В КОПИИ бэкапа (аудит 5): verify-restore
+ * сверяет файлы на диске с manifest и так ловит усечённое копирование,
+ * порчу носителя и ручную подмену. Хешируем именно копию в backup-каталоге —
+ * manifest описывает то, что фактически попало в бэкап.
+ */
+async function hashUploadsBackup(targetDir) {
+    const root = path.join(targetDir, 'uploads');
+    if (!fs.existsSync(root)) return { count: 0, files: [] };
+    const entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true });
+    const files = [];
+    for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        // readdir recursive возвращает имена относительно root
+        const rel = path.join(entry.parentPath || entry.path, entry.name)
+            .slice(root.length + 1);
+        const full = path.join(root, rel);
+        const stat = await fs.promises.stat(full);
+        const buf = await fs.promises.readFile(full);
+        files.push({ path: rel.split(path.sep).join('/'), size: stat.size, sha256: crypto.createHash('sha256').update(buf).digest('hex') });
+    }
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    return { count: files.length, files };
+}
+
 async function removeExpiredBackups() {
     const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
     const entries = await fs.promises.readdir(backupRoot, { withFileTypes: true });
@@ -100,14 +185,19 @@ async function createBackup() {
     await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
 
     try {
+        // Снимок данных — строго ДО старта дампа (см. snapshotDatabase)
+        const database = await snapshotDatabase();
         const files = await backupDatabase(targetDir);
         const uploadsCopied = await copyUploads(targetDir);
+        const uploads = uploadsCopied ? await hashUploadsBackup(targetDir) : null;
         const manifest = {
             createdAt: new Date().toISOString(),
             databaseType: conf.dbType,
             files,
             uploadsCopied,
-            retentionDays
+            retentionDays,
+            database,
+            uploads
         };
         await fs.promises.writeFile(
             path.join(targetDir, 'manifest.json'),
@@ -125,7 +215,7 @@ async function createBackup() {
 async function main() {
     try {
         const result = await createBackup();
-        console.log(JSON.stringify({ ok: true, ...result }));
+        console.log(JSON.stringify({ ok: true, directory: result.directory, database: result.database, uploadsCopied: result.uploadsCopied }));
     } finally {
         // Пул MySQL держит event loop живым — без закрытия CLI-процесс
         // не завершится сам (шедулер внутри приложения это не затрагивает).
@@ -140,4 +230,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { createBackup };
+module.exports = { createBackup, snapshotDatabase, hashUploadsBackup, CRITICAL_TABLES };

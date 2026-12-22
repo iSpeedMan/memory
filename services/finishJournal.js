@@ -96,12 +96,15 @@ function rewriteFile(entries) {
     }
 }
 
-// Отложенный успех без колбэка (запись после рестарта, комнат уже нет):
+// Отложенный успех без колбэков (запись после рестарта, комнат уже нет):
 // начислить игрокам монеты на экран, запустить outbox-воркера — события
-// квестов/достижений поехали в транзакции этого финиша.
-function defaultOnDone(res) {
+// квестов/достижений поехали в транзакции этого финиша. Сигнатура — как у
+// пользовательских onDone: (err, res) — attempt() вызывает все колбэки
+// единообразно через cb(null, res) (drill 22.12 поймал: одиночный аргумент
+// получал null и ронял блок монет, kick() не выполнялся).
+function defaultOnDone(err, res) {
     const io = getIo();
-    if (io && Array.isArray(res.coins)) {
+    if (!err && io && res && Array.isArray(res.coins)) {
         res.coins.forEach(c => io.to('user_' + c.userId).emit('coinsUpdate', {
             coins: c.balance, delta: c.delta, reason: c.reason
         }));

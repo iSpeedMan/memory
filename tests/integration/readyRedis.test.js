@@ -58,8 +58,18 @@ describe('GET /ready — отказ Redis (аудит 3, P3)', () => {
 // инициализации adapter — деградация (события не ходят между инстансами),
 // которую мониторинг видит по 503, хотя основной Redis-клиент здоров
 describe('GET /ready — Socket.IO Redis adapter', () => {
-    test('required=true, adapter не инициализировался → 503 с redis_adapter: down', async () => {
+    // /ready гейтится по conf.socketio.redisRequired (аудит 5): флаг
+    // наследует REDIS_REQUIRED при старте, тесты переключают его явно
+    beforeEach(() => {
+        conf.socketio.redisRequired = conf.redis.required;
+    });
+    afterEach(() => {
+        conf.socketio.redisRequired = false;
+    });
+
+    test('socketio required=true, adapter не инициализировался → 503 с redis_adapter: down', async () => {
         conf.redis.required = true;
+        conf.socketio.redisRequired = true;
         redis._client = {};
         redis._available = true;
         adapterState.setReady(false);
@@ -70,7 +80,10 @@ describe('GET /ready — Socket.IO Redis adapter', () => {
         expect(res.body.redis_adapter).toBe('down');
     });
 
-    test('required=true, adapter инициализировался → 200', async () => {
+    test('socketio required=true, adapter инициализировался → 200', async () => {
+        conf.socketio.redisRequired = true;
+        redis._client = {};
+        redis._available = true;
         adapterState.setReady(true);
         const res = await request(app).get('/ready');
         expect(res.status).toBe(200);
@@ -79,6 +92,7 @@ describe('GET /ready — Socket.IO Redis adapter', () => {
 
     test('required=false: провал adapter не отменяет готовность одиночного инстанса', async () => {
         conf.redis.required = false;
+        conf.socketio.redisRequired = false;
         adapterState.setReady(false);
         const res = await request(app).get('/ready');
         expect(res.status).toBe(200);

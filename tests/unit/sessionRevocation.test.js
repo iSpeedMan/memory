@@ -144,6 +144,17 @@ describe('revokeSession и чистка списка отзыва', () => {
         expect(cb).toHaveBeenCalledTimes(1);
     });
 
+    test('revokeSession без колбэка — fire-and-forget, ветка без cb покрыта', () => {
+        db.run.mockImplementation((sql, params, cb) => cb(null));
+        expect(() => revokeSession('sess-nocb')).not.toThrow();
+        expect(db.run).toHaveBeenCalledTimes(1);
+    });
+
+    test('revokeSession без sessionId и без колбэка — тихий no-op', () => {
+        expect(() => revokeSession(null)).not.toThrow();
+        expect(db.run).not.toHaveBeenCalled();
+    });
+
     test('pruneRevokedSessions удаляет отзывы старше 48 ч и гасит ошибку', async () => {
         db.run.mockImplementation((sql, params, cb) => cb(null));
         await pruneRevokedSessions();

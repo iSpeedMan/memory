@@ -70,6 +70,12 @@ const redisRequired = env.REDIS_REQUIRED === 'true' ||
 if (isProduction && redisRequired && !env.REDIS_URL) {
     throw new Error('REDIS_URL must be configured in production (Redis is required by default; set REDIS_REQUIRED=false to opt out)');
 }
+// Требование к Socket.IO Redis-adapter (аудит 5): без adapter события не
+// ходят между инстансами, хотя основной Redis-клиент может быть здоров.
+// По умолчанию требование наследует redisRequired (несколько инстансов без
+// Redis невозможны); явный SOCKETIO_REDIS_REQUIRED=true|false переопределяет.
+const socketioRedisRequired = env.SOCKETIO_REDIS_REQUIRED === 'true' ||
+    (env.SOCKETIO_REDIS_REQUIRED !== 'false' && redisRequired);
 let sessionSecret = env.SESSION_SECRET;
 if (!sessionSecret && isProduction) {
     throw new Error('SESSION_SECRET must be configured in production');
@@ -122,6 +128,13 @@ module.exports = {
         // (см. redisRequired выше); вне production — только по явному флагу:
         // на текущем сервере production-режим сознательно не включается.
         required: redisRequired
+    },
+
+    socketio: {
+        // true — провал инициализации Socket.IO Redis-adapter фатален на
+        // старте (process.exit(1), как у redis.required); иначе — деградация
+        // до in-memory adapter, видимая в /ready (redis_adapter: down).
+        redisRequired: socketioRedisRequired
     },
 
     // TTL кэшей (мс) — централизованно, тюнинг в одном месте.

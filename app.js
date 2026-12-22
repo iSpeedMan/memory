@@ -171,15 +171,16 @@ app.get('/health', (req, res) => {
 
 app.get('/ready', (req, res) => {
     // Ready = базовая схема на месте И версии миграций применены целиком,
-    // И (при REDIS_REQUIRED=true) Redis доступен, И (там же) инициализировался
-    // Socket.IO Redis-adapter (аудит 4, P2): без adapter события не ходят
-    // между инстансами, хотя основной Redis-клиент здоров — это деградация,
-    // которую мониторинг обязан видеть по 503. Если Redis не обязателен,
-    // провал adapter готовности не отменяет (одиночный инстанс работает).
+    // И (при обязательном Redis) Redis доступен, И (при SOCKETIO_REDIS_REQUIRED,
+    // по умолчанию наследующем REDIS_REQUIRED) инициализировался Socket.IO
+    // Redis-adapter (аудит 4/5): без adapter события не ходят между
+    // инстансами, хотя основной Redis-клиент здоров — это деградация,
+    // которую мониторинг обязан видеть по 503. Если adapter не обязателен,
+    // его провал готовности не отменяет (одиночный инстанс работает).
     const migrations = migrator.getStatus();
     const redisReady = !conf.redis.required || redis.isAvailable;
     const adapterState = require('./websocket/adapterState').isReady();
-    const adapterReady = !conf.redis.required || adapterState !== false;
+    const adapterReady = !conf.socketio.redisRequired || adapterState !== false;
     const ready = db.isReady === true && migrations.state === 'ok' && redisReady && adapterReady;
     res.status(ready ? 200 : 503).json({
         status: ready ? 'ready' : 'not_ready',
@@ -271,8 +272,20 @@ app.use('/api/daily-reward', dailyRewardRoutes);
 app.use('/api/quests', questsRoutes);
 app.use('/api/client-log', clientLogRoutes);
 
-app.use((err, req, res, next) => {
-    const status = err.status || err.statusCode || 500;
+// Глобальный обработчик ошибок вынесен именованной функцией: tests/integration
+// подключает его напрямую к мини-приложению (после app.use() маршрут-провокатор
+// не достал бы до обработчика — next(err) ищет error-middleware только впереди).
+function errorHandler(err, req, res, next) {
+    let status = err.status || err.statusCode || 500;
+    // Drill 2 (аудит 5): недоступный Redis роняет запрос ещё в middleware
+    // express-session (ошибка чтения сессии) — до маршрутов дело не доходит.
+    // Это временная неготовность инфраструктуры, а не баг: клиенту и
+    // монитору нужен 503 (ретрай), а не общий 500. Маркер — запрос с
+    // session-cookie при недоступном Redis.
+    if (status >= 500 && !redis.isAvailable &&
+        req.headers && String(req.headers.cookie || '').includes('connect.sid=')) {
+        status = 503;
+    }
     logger.error({ err, reqId: req.id, method: req.method, url: req.url }, 'Unhandled request error');
     if (res.headersSent) return next(err);
     // 5xx — локализованное общее сообщение (не утекаем внутренности);
@@ -280,6 +293,8 @@ app.use((err, req, res, next) => {
     res.status(status).json({
         error: status < 500 ? err.message : i18n.t('server_error', getLang(req))
     });
-});
+}
 
-module.exports = { app, sessionMiddleware };
+app.use(errorHandler);
+
+module.exports = { app, sessionMiddleware, errorHandler };

@@ -213,9 +213,16 @@ router.post('/login', authLimiter, (req, res) => {
 });
 
 router.post('/logout', (req, res) => {
+    const lang = getLang(req);
+    // Стор сессий недоступен настолько, что сессию не удалось даже прочитать
+    // (например, Redis лежит): destroy звать не на чем, рапортовать об
+    // успехе нечего — fail-closed 503, cookie не трогаем.
+    if (!req.session || typeof req.session.destroy !== 'function') {
+        logger.warn('logout: session store unavailable — failing closed');
+        return res.status(503).json({ error: i18n.t('server_error', lang) });
+    }
     const userId = req.session.userId;
     const sessionId = req.sessionID;
-    const lang = getLang(req);
     const afterRevoke = (revErr) => {
         if (revErr) logger.warn({ err: revErr, userId }, 'logout: session revocation write failed');
         req.session.destroy((err) => {
