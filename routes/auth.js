@@ -12,6 +12,7 @@ const ratingService = require('../services/ratingService');
 const i18n = require('../public/js/i18n.js');
 const conf = require('../conf');
 const logger = require('../utils/logger');
+const { revokeUserSessions } = require('../middleware/sessionRevocation');
 
 const router = express.Router();
 
@@ -79,15 +80,30 @@ router.post('/reset-password', authLimiter, async (req, res) => {
         return res.status(400).json({ error: i18n.t('password_too_short', lang) });
     }
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    // Первый SELECT — быстрый отсев заведомо неверных токенов, НЕ защита:
+    // атомарность обеспечивает условие в самом UPDATE ниже. Хешировать пароль
+    // ради невалидного токена тоже незачем — это самая дорогая часть запроса.
     db.get('SELECT id FROM users WHERE reset_token = ? AND reset_expires > ?', [tokenHash, Date.now()], async (err, user) => {
         if (err || !user) return res.status(400).json({ error: i18n.t('token_expired', lang) });
         try {
             const hash = await bcrypt.hash(newPassword, conf.bcryptRounds);
-            // Инкремент версии сессий: все существующие сессии пользователя
-            // (включая возможно украденную) становятся невалидными
-            db.run('UPDATE users SET password = ?, reset_token = NULL, reset_expires = NULL, sess_ver = COALESCE(sess_ver, 0) + 1 WHERE id = ?', [hash, user.id], (err) => {
-                res.json(err ? { error: i18n.t('saving_error', lang) } : { success: true });
-            });
+            // Атомарное потребление токена: reset_token и срок живут в WHERE.
+            // Два параллельных запроса с одним токеном не могут оба пройти —
+            // второй увидит changes = 0 (токен уже обнулён первым), и пароль,
+            // установленный первым запросом, не будет перезатёрт.
+            db.run(
+                'UPDATE users SET password = ?, reset_token = NULL, reset_expires = NULL, sess_ver = COALESCE(sess_ver, 0) + 1 WHERE id = ? AND reset_token = ? AND reset_expires > ?',
+                [hash, user.id, tokenHash, Date.now()],
+                function (err) {
+                    if (err) return res.status(500).json({ error: i18n.t('server_error', lang) });
+                    // Токен уже использован/истёк между SELECT и UPDATE
+                    if (!this.changes) return res.status(400).json({ error: i18n.t('token_expired', lang) });
+                    // Все WS-сокеты пользователя закрываются сразу: HTTP-сессии
+                    // со старой версией отзовёт middleware при следующем запросе
+                    revokeUserSessions(user.id);
+                    res.json({ success: true });
+                }
+            );
         } catch (e) {
             res.status(500).json({ error: i18n.t('server_error', lang) });
         }
@@ -361,6 +377,13 @@ router.post('/profile', async (req, res) => {
                     language: req.session.language
                 });
             } catch(e) {}
+            if (passwordChanged) {
+                // Закрываем все WS-сокеты пользователя, включая текущий: клиенты
+                // переподключатся автоматически, свежий хендшейк прочитает новую
+                // sess_ver. Иначе «чужие» открытые сокеты жили бы до первого
+                // HTTP-запроса (их HTTP-сессии отозваны, а WS — нет).
+                revokeUserSessions(req.session.userId);
+            }
         }
         res.json(err ? { error: i18n.t('saving_error', lang) } : {
             success: true, avatar: safeAvatar,

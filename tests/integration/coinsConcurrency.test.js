@@ -54,4 +54,22 @@ describe('coin operations under concurrent requests', () => {
         expect(user.coins).toBe(9900);
         expect(inventory.count).toBe(1);
     });
+
+    test('параллельные начисления одному пользователю — без дедлока и потерь', async () => {
+        // Регрессия lock-upgrade дедлока: INSERT IGNORE в coin_awards брал
+        // S-замок на строку users (проверка FK), UPDATE users ждал апгрейда
+        // до X — две параллельные транзакции взаимно блокировались, одна
+        // гибла и начисление терялось. Теперь FOR UPDATE берёт X первым.
+        const before = await get('SELECT coins FROM users WHERE id = ?', [testUserId]);
+        const ref = 'dlreg_' + Date.now();
+        const awards = Array.from({ length: 6 }, (_, i) => new Promise(resolve => {
+            coinsService.awardCoins(testUserId, 5, null, 'test', `${ref}_${i}`).then(resolve, resolve);
+        }));
+        await Promise.all(awards);
+        const after = await get('SELECT coins FROM users WHERE id = ?', [testUserId]);
+        // Все 6 начислений дошли: ни одного погибшего в дедлоке
+        expect(Number(after.coins) - Number(before.coins)).toBe(30);
+        const used = await get('SELECT COUNT(*) AS count FROM coin_awards WHERE ref LIKE ?', [ref + '_%']);
+        expect(Number(used.count)).toBe(6);
+    });
 });

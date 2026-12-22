@@ -89,4 +89,46 @@ describe('MySQL transactions', () => {
         const final = await get('SELECT COUNT(*) AS count FROM transaction_test');
         expect(Number(final.count)).toBe(10);
     });
+
+    test('ER_LOCK_DEADLOCK повторяется на новом соединении и доходит до результата', async () => {
+        // Первая попытка бросает штатную ошибку дедлока InnoDB (errno 1213),
+        // транзакция откатывается, db.transaction повторяет work с чистого
+        // листа — вторая попытка доходит до коммита.
+        let calls = 0;
+        const result = await db.transaction(async tx => {
+            calls++;
+            if (calls === 1) {
+                await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', ['dl-attempt']);
+                const err = new Error('Deadlock found when trying to get lock; try restarting transaction');
+                err.code = 'ER_LOCK_DEADLOCK';
+                err.errno = 1213;
+                throw err;
+            }
+            return 'done';
+        });
+        expect(result).toBe('done');
+        expect(calls).toBe(2);
+        // Откаченная вставка первой попытки не появилась после ретрая
+        const row = await get('SELECT COUNT(*) AS count FROM transaction_test WHERE marker = ?', ['dl-attempt']);
+        expect(row.count).toBe(0);
+    });
+
+    test('обычная ошибка не ретраится', async () => {
+        let calls = 0;
+        await expect(db.transaction(async () => {
+            calls++;
+            throw new Error('boom');
+        })).rejects.toThrow('boom');
+        expect(calls).toBe(1);
+    });
+
+    test('TxRejected не ретраится (бизнес-отказ решается payload-ом)', async () => {
+        let calls = 0;
+        const result = await db.transaction(async () => {
+            calls++;
+            throw new db.TxRejected({ ok: false, reason: 'not_enough' });
+        });
+        expect(result).toEqual({ ok: false, reason: 'not_enough' });
+        expect(calls).toBe(1);
+    });
 });

@@ -195,6 +195,170 @@ describe('applyMatch: конкурентные матчи (FOR UPDATE, этап 
     });
 });
 
+// ──────────────────────────── P3-покрытие ядра ────────────────────────────
+// Краевые случаи applyMatch, applyAbandonLoss, getRatingForUser,
+// resetAllRatings. resetAllRatings объявлен ПОСЛЕДНИМ: он переписывает
+// рейтинги всех пользователей тестовой базы.
+
+describe('applyMatch: краевые случаи', () => {
+    const call = (p1, s1, p2, s2) => new Promise((resolve, reject) => {
+        ratingService.applyMatch(p1, s1, p2, s2, (err, res) => err ? reject(err) : resolve(res));
+    });
+
+    test('бот-матч и пустые id — null без обращения к БД', async () => {
+        expect(await call('bot_cpu', 5, 7, 0)).toBeNull();
+        expect(await call(null, 5, 7, 0)).toBeNull();
+        expect(await call(7, 5, 'bot_cpu', 0)).toBeNull();
+    });
+
+    test('несуществующий участник — null', async () => {
+        const a = await createUser('elo_missing_a');
+        expect(await call(a, 5, 2147000000, 0)).toBeNull();
+    });
+
+    test('сбой транзакции доходит до колбэка как ошибка', async () => {
+        const spy = jest.spyOn(db, 'transaction').mockImplementationOnce(() => Promise.reject(new Error('tx boom')));
+        try {
+            const res = await new Promise(resolve => {
+                ratingService.applyMatch(1, 1, 2, 2, (err, r) => resolve({ err, r }));
+            });
+            expect(res.err).toBeTruthy();
+            expect(res.r).toBeNull();
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});
+
+describe('getRatingForUser', () => {
+    test('обычный пользователь: рейтинг, пик, лига', async () => {
+        const a = await createUser('elo_getrating');
+        const res = await new Promise((resolve, reject) => {
+            ratingService.getRatingForUser(a, (err, r) => err ? reject(err) : resolve(r));
+        });
+        expect(res.rating).toBe(1500);
+        expect(res.peak).toBe(1500);
+        expect(Number(res.games)).toBe(0);
+        expect(String(res.leagueKey)).toMatch(/^league_/);
+        expect(typeof res.leagueEmoji).toBe('string');
+    });
+    test('админ вне рейтинга, несуществующий — null', async () => {
+        const admin = await createUser('elo_getrating_admin', 1);
+        const resAdmin = await new Promise((resolve, reject) => {
+            ratingService.getRatingForUser(admin, (err, r) => err ? reject(err) : resolve(r));
+        });
+        expect(resAdmin).toBeNull();
+        const resMissing = await new Promise((resolve, reject) => {
+            ratingService.getRatingForUser(2147000000, (err, r) => err ? reject(err) : resolve(r));
+        });
+        expect(resMissing).toBeNull();
+    });
+});
+
+describe('applyAbandonLoss', () => {
+    const abandon = (leaver, opp) => new Promise((resolve, reject) => {
+        ratingService.applyAbandonLoss(leaver, opp, (err, res) => err ? reject(err) : resolve(res));
+    });
+
+    test('бот и пустой id — null', async () => {
+        expect(await abandon('bot_cpu', 5)).toBeNull();
+        expect(await abandon(null, 5)).toBeNull();
+    });
+
+    test('админ-участник — skipped, рейтинги не тронуты', async () => {
+        const admin = await createUser('elo_ab_admin', 1);
+        const user = await createUser('elo_ab_vs_admin');
+        expect(await abandon(admin, user)).toEqual({ skipped: true });
+        const row = await get('SELECT rating, rating_games FROM users WHERE id = ?', [user]);
+        expect(Number(row.rating_games)).toBe(0);
+    });
+
+    test('поражение абандоном: −20, серия поражений, запись abandon', async () => {
+        const l = await createUser('elo_ab_leaver');
+        const o = await createUser('elo_ab_opp');
+        // Оба 1550 (одна лига): exp 0.5, K=40 → −20, граница лиг не пересекается
+        await run('UPDATE users SET rating = 1550 WHERE id = ?', [l]);
+        await run('UPDATE users SET rating = 1550 WHERE id = ?', [o]);
+        const res = await abandon(l, o);
+        expect(res.new).toBe(1530);
+        expect(res.delta).toBe(-20);
+        expect(res.leagueChanged).toBeNull();
+        const row = await get('SELECT rating, rating_games, rating_loss_streak, rating_win_streak FROM users WHERE id = ?', [l]);
+        expect(Number(row.rating)).toBe(1530);
+        expect(Number(row.rating_games)).toBe(1);
+        expect(Number(row.rating_loss_streak)).toBe(1);
+        expect(Number(row.rating_win_streak)).toBe(0);
+        const hist = await get("SELECT result, opponent_id FROM rating_history WHERE user_id = ? ORDER BY id DESC LIMIT 1", [l]);
+        expect(hist.result).toBe('abandon');
+        expect(Number(hist.opponent_id)).toBe(o);
+        // Соперник не получает ничего (анти-фарм согласованного дисконнекта)
+        const rowO = await get('SELECT rating_games FROM users WHERE id = ?', [o]);
+        expect(Number(rowO.rating_games)).toBe(0);
+    });
+
+    test('без соперника — поражение с exp 0.5', async () => {
+        const l = await createUser('elo_ab_solo');
+        const res = await abandon(l, undefined);
+        expect(res.new).toBe(1480);
+        const hist = await get("SELECT opponent_id FROM rating_history WHERE user_id = ? ORDER BY id DESC LIMIT 1", [l]);
+        expect(hist.opponent_id).toBeNull();
+    });
+
+    test('пересечение границы лиг вниз фиксируется в результате', async () => {
+        const l = await createUser('elo_ab_league');
+        const o = await createUser('elo_ab_league_opp');
+        // 1101 (conductor), K=24 (10 игр), серия поражений 1 → множитель 1.1:
+        // дельта −2 → 1099 (passenger). Ровно на границе 1100 не остаётся.
+        await run('UPDATE users SET rating = 1101, rating_games = 10, rating_loss_streak = 1 WHERE id = ?', [l]);
+        await run('UPDATE users SET rating = 1500, rating_games = 10 WHERE id = ?', [o]);
+        const res = await abandon(l, o);
+        expect(res.new).toBe(1099);
+        expect(res.leagueChanged).toEqual({
+            direction: 'down',
+            from: { key: 'league_conductor', emoji: '🎟️' },
+            to: { key: 'league_passenger', emoji: '🎫' },
+        });
+    });
+});
+
+describe('getRatingForUser после матчей', () => {
+    test('peak и games берутся из БД', async () => {
+        const a = await createUser('elo_getrating2');
+        await applyMatch(a, 5, await createUser('elo_getrating2_b'), 0);
+        const res = await new Promise((resolve, reject) => {
+            ratingService.getRatingForUser(a, (err, r) => err ? reject(err) : resolve(r));
+        });
+        expect(Number(res.games)).toBe(1);
+        expect(res.rating).toBe(1520);
+        expect(res.peak).toBe(1520);
+    });
+});
+
+describe('resetAllRatings (полный сброс)', () => {
+    test('все не-админы → 1500/0/0/0, админ не тронут', async () => {
+        const a = await createUser('elo_reset_a');
+        const b = await createUser('elo_reset_b');
+        const admin = await createUser('elo_reset_admin', 1);
+        await run('UPDATE users SET rating = 1600, rating_games = 5, rating_win_streak = 3 WHERE id = ?', [a]);
+        await run('UPDATE users SET rating = 1200, rating_games = 2, rating_loss_streak = 2 WHERE id = ?', [b]);
+        await run('UPDATE users SET rating = 999, rating_games = 4 WHERE id = ?', [admin]);
+
+        await new Promise((resolve, reject) => {
+            ratingService.resetAllRatings(err => err ? reject(err) : resolve());
+        });
+
+        for (const id of [a, b]) {
+            const row = await get('SELECT rating, rating_games, rating_win_streak, rating_loss_streak FROM users WHERE id = ?', [id]);
+            expect(Number(row.rating)).toBe(1500);
+            expect(Number(row.rating_games)).toBe(0);
+            expect(Number(row.rating_win_streak)).toBe(0);
+            expect(Number(row.rating_loss_streak)).toBe(0);
+        }
+        const rowAdmin = await get('SELECT rating FROM users WHERE id = ?', [admin]);
+        expect(Number(rowAdmin.rating)).toBe(999); // админ вне рейтинга
+    });
+});
+
 // Пул закрываем один раз на весь файл: afterAll внутри describe сработал бы
 // до тестов следующего describe и оставил бы их без соединений
 afterAll(async () => {

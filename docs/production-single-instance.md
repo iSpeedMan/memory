@@ -76,17 +76,25 @@ On startup the application creates the base schema (`db.js`, idempotent
 `CREATE TABLE IF NOT EXISTS` plus missing-column upgrades) and then applies
 versioned migrations from `migrations/NNN_*.sql`. Applied migrations are
 journaled in the `schema_migrations` table; an existing database marks the
-baseline migration automatically on the first start with the migrator. A failed
-migration does not stop the server — it is retried on the next restart.
+baseline migration automatically on the first start with the migrator.
+
+A failed migration blocks startup: the startup gate in `server.js` refuses to
+open the port until the schema is current, and supervise-daemon restarts the
+service so the failed migration is retried on every restart until it is fixed.
+Every migration statement must be idempotent (`IF NOT EXISTS` / guards), because
+a partially applied file is re-run in full. An unavailable or empty migrations
+directory and an edited already-applied file (checksum mismatch) also fail the
+run — they never count as "schema is current".
 
 Foreign keys with `ON DELETE CASCADE` cover the live references to `users`
 (`leaderboard`, `user_inventory`, `user_quests`, `friends`, `direct_messages`).
 Historical tables (`rating_history`, `game_history`, `user_card_stats`)
 intentionally have no foreign keys.
 
-`/ready` must return HTTP 200 before traffic is considered healthy. It checks the
-MySQL schema; startup also checks that the configured volume exists and is
-writable.
+`/ready` must return HTTP 200 before traffic is considered healthy. It checks
+the MySQL schema, that all migrations are applied (`migrations: ok`), and — when
+`REDIS_REQUIRED=true` — that Redis is reachable; any of these failing yields
+HTTP 503.
 
 ## Restore outline
 

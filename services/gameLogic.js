@@ -3,7 +3,7 @@ const logger = require('../utils/logger');
 const { getRoom, deleteRoom, markRoomsDirty, broadcastRoomsList } = require('./roomManager');
 const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
-const { addGameResult, updateWinStreaks } = require('./gameHistory');
+const { addGameResult } = require('./gameHistory');
 const { checkAndAward } = require('./achievementService');
 const questsService = require('./questsService');
 const { playBotTurn } = require('./botLogic');
@@ -12,7 +12,6 @@ const coinsService = require('./coinsService');
 const hintSettings = require('./hintSettings');
 const rematchService = require('./rematchService');
 const friendNotifier = require('./friendNotifier');
-const ratingService = require('./ratingService');
 
 const BASE_POINTS = 2;
 const PROCESSING_SAFETY_MS = 2000;
@@ -229,93 +228,11 @@ function finishGame(io, room, roomId) {
 
     let rematchKey = null;
 
-    if (room.isBotMatch) {
-        const human = room.players.find(p => !p.isBot);
-        const bot = room.players.find(p => p.isBot);
-        if (human) {
-            botTracker.markFinished(human.id);
-            const isWinner = human.score > bot.score;
-            const isDraw = human.score === bot.score;
-            const outcome = isWinner ? 'win' : isDraw ? 'draw' : 'loss';
-            const reward = isWinner ? winCoins : isDraw ? drawCoins : lossCoins;
-            const humanHintsUsed = (room.hintsState && room.hintsState[human.id]) ? (room.hintsState[human.id].count || 0) : 0;
-            addGameResult({
-                player1Id: human.id, player2Id: null,
-                player1Name: human.name, player2Name: bot.name,
-                player1Score: human.score, player2Score: bot.score,
-                category, isBotGame: true, botDifficulty: room.botDifficulty,
-                failedFlips, maxCombo, gridSize,
-                // Награда за матч — в транзакции addGameResult (этап 2.3)
-                rewards: [{ userId: human.id, amount: reward, reason: outcome }]
-            }, (err, res) => {
-                if (err) return;
-                emitGameCoins(io, res);
-                checkAndAward(human.id, {
-                    isBotGame: true, botDifficulty: room.botDifficulty,
-                    isWinner, category, maxCombo, failedFlips, gridSize,
-                    myScore: human.score, oppScore: bot.score, hintsUsed: humanHintsUsed
-                }, io);
-                questsService.updateProgress(human.id, { isWinner, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[human.id]) || 0 }, io);
-            });
-        }
-    } else {
-        const p1 = room.players[0], p2 = room.players[1];
-        if (p1 && p2) {
-            const p1HintsUsed = (room.hintsState && room.hintsState[p1.id]) ? (room.hintsState[p1.id].count || 0) : 0;
-            const p2HintsUsed = (room.hintsState && room.hintsState[p2.id]) ? (room.hintsState[p2.id].count || 0) : 0;
-            const p1Outcome = p1.score > p2.score ? 'win' : p1.score === p2.score ? 'draw' : 'loss';
-            const p2Outcome = p2.score > p1.score ? 'win' : p2.score === p1.score ? 'draw' : 'loss';
-            const p1Reward = p1Outcome === 'win' ? winCoins : p1Outcome === 'draw' ? drawCoins : lossCoins;
-            const p2Reward = p2Outcome === 'win' ? winCoins : p2Outcome === 'draw' ? drawCoins : lossCoins;
-            addGameResult({
-                player1Id: p1.id, player2Id: p2.id,
-                player1Name: p1.name, player2Name: p2.name,
-                player1Score: p1.score, player2Score: p2.score,
-                category, isBotGame: false,
-                failedFlips, maxCombo, gridSize,
-                // Награды обоих игроков — в транзакции addGameResult (этап 2.3)
-                rewards: [
-                    { userId: p1.id, amount: p1Reward, reason: p1Outcome },
-                    { userId: p2.id, amount: p2Reward, reason: p2Outcome },
-                ]
-            }, (err, res) => {
-                if (err) return;
-                emitGameCoins(io, res);
-                checkAndAward(p1.id, { isBotGame: false, isWinner: p1.score > p2.score, category, maxCombo, failedFlips, gridSize, myScore: p1.score, oppScore: p2.score, hintsUsed: p1HintsUsed }, io);
-                checkAndAward(p2.id, { isBotGame: false, isWinner: p2.score > p1.score, category, maxCombo, failedFlips, gridSize, myScore: p2.score, oppScore: p1.score, hintsUsed: p2HintsUsed }, io);
-                questsService.updateProgress(p1.id, { isWinner: p1.score > p2.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p1.id]) || 0 }, io);
-                questsService.updateProgress(p2.id, { isWinner: p2.score > p1.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p2.id]) || 0 }, io);
-            });
-
-            rematchKey = `${[p1.id, p2.id].sort().join('_')}_${Date.now()}`;
-            rematchService.createRematch(rematchKey, {
-                p1Id: p1.id, p2Id: p2.id,
-                p1Name: p1.name, p2Name: p2.name,
-                p1Avatar: p1.avatar || '😶', p2Avatar: p2.avatar || '😶',
-                category, gridSize
-            });
-        }
-    }
-
-    room.players.forEach(p => {
-        if (p.id !== 'bot_cpu') {
-            db.get('SELECT id, username FROM users WHERE id = ?', [p.id], (err, row) => {
-                const username = (!err && row) ? row.username : p.name;
-                const userId = (!err && row) ? row.id : null;
-                db.run('INSERT INTO leaderboard (user_id, username, category, score) VALUES (?, ?, ?, ?)',
-                    [userId, username, category, p.score],
-                    (e) => { if (e) logger.warn({ err: e }, 'leaderboard insert failed'); }
-                );
-            });
-        }
-    });
-
-    debouncedInvalidateLeaderboard(io);
-    // Серия побед считается только в PvP. Обновление БД асинхронное, поэтому
-    // emit gameOver И ВСю очистку комнаты выполняем в его callback — иначе
-    // событие могло бы уйти в уже удалённую/очищенную комнату.
-    // Рейтинг (Elo) тоже только для PvP: считается до отправки gameOver,
-    // чтобы экран итогов сразу показал дельты (+24 / −18).
+    // Серия побед считается только в PvP. emit gameOver И ВСЮ очистку комнаты
+    // выполняем после фиксации финиша в БД — иначе событие могло бы уйти в уже
+    // удалённую/очищенную комнату. Рейтинг (Elo) тоже только для PvP и тоже
+    // считается до отправки gameOver, чтобы экран итогов сразу показал дельты
+    // (+24 / −18).
     const sendGameOver = (streaks, ratings) => {
         const payload = {
             players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score })),
@@ -336,18 +253,104 @@ function finishGame(io, room, roomId) {
         deleteRoom(roomId);
         broadcastRoomsList(io);
     };
-    const fp1 = room.players[0], fp2 = room.players[1];
-    if (fp1 && fp2 && fp1.id !== 'bot_cpu' && fp2.id !== 'bot_cpu') {
-        ratingService.applyMatch(fp1.id, fp1.score, fp2.id, fp2.score, (rErr, rRes) => {
-            if (rErr) logger.warn({ err: rErr }, 'rating applyMatch failed');
-            const ratings = (rRes && rRes.players) ? rRes.players : null;
-            updateWinStreaks(fp1.id, fp1.score, fp2.id, fp2.score, (_err, streaks) => {
-                sendGameOver(streaks || {}, ratings);
+
+    if (room.isBotMatch) {
+        const human = room.players.find(p => !p.isBot);
+        const bot = room.players.find(p => p.isBot);
+        if (human) {
+            botTracker.markFinished(human.id);
+            const isWinner = human.score > bot.score;
+            const isDraw = human.score === bot.score;
+            const outcome = isWinner ? 'win' : isDraw ? 'draw' : 'loss';
+            const reward = isWinner ? winCoins : isDraw ? drawCoins : lossCoins;
+            const humanHintsUsed = (room.hintsState && room.hintsState[human.id]) ? (room.hintsState[human.id].count || 0) : 0;
+            addGameResult({
+                player1Id: human.id, player2Id: null,
+                player1Name: human.name, player2Name: bot.name,
+                player1Score: human.score, player2Score: bot.score,
+                category, isBotGame: true, botDifficulty: room.botDifficulty,
+                failedFlips, maxCombo, gridSize,
+                // Награда за матч — в транзакции addGameResult (этап 2.3)
+                rewards: [{ userId: human.id, amount: reward, reason: outcome }],
+                // Лидерборд — в общей транзакции финиша (аудит P2)
+                leaderboard: [{ userId: human.id, score: human.score }]
+            }, (err, res) => {
+                if (err) {
+                    // Игра в памяти завершена в любом случае; в БД нет частичных
+                    // записей — транзакция финиша откатилась целиком
+                    logger.error({ err }, 'finishGame: bot match not recorded (tx rolled back)');
+                } else {
+                    emitGameCoins(io, res);
+                    checkAndAward(human.id, {
+                        isBotGame: true, botDifficulty: room.botDifficulty,
+                        isWinner, category, maxCombo, failedFlips, gridSize,
+                        myScore: human.score, oppScore: bot.score, hintsUsed: humanHintsUsed
+                    }, io);
+                    questsService.updateProgress(human.id, { isWinner, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[human.id]) || 0 }, io);
+                }
+                sendGameOver(null, null);
             });
-        });
+        } else {
+            sendGameOver(null, null);
+        }
     } else {
-        sendGameOver(null, null);
+        const p1 = room.players[0], p2 = room.players[1];
+        if (p1 && p2) {
+            const p1HintsUsed = (room.hintsState && room.hintsState[p1.id]) ? (room.hintsState[p1.id].count || 0) : 0;
+            const p2HintsUsed = (room.hintsState && room.hintsState[p2.id]) ? (room.hintsState[p2.id].count || 0) : 0;
+            const p1Outcome = p1.score > p2.score ? 'win' : p1.score === p2.score ? 'draw' : 'loss';
+            const p2Outcome = p2.score > p1.score ? 'win' : p2.score === p1.score ? 'draw' : 'loss';
+            const p1Reward = p1Outcome === 'win' ? winCoins : p1Outcome === 'draw' ? drawCoins : lossCoins;
+            const p2Reward = p2Outcome === 'win' ? winCoins : p2Outcome === 'draw' ? drawCoins : lossCoins;
+            addGameResult({
+                player1Id: p1.id, player2Id: p2.id,
+                player1Name: p1.name, player2Name: p2.name,
+                player1Score: p1.score, player2Score: p2.score,
+                category, isBotGame: false,
+                failedFlips, maxCombo, gridSize,
+                // Награды обоих игроков — в транзакции addGameResult (этап 2.3)
+                rewards: [
+                    { userId: p1.id, amount: p1Reward, reason: p1Outcome },
+                    { userId: p2.id, amount: p2Reward, reason: p2Outcome },
+                ],
+                // Единая транзакция финиша (аудит P2 — согласованность): история
+                // матча, награды, Elo, серии и лидерборд фиксируются одним
+                // коммитом. «Рейтинг без истории» и «история без наград»
+                // стали невозможны: сбой БД откатывает всё разом.
+                rating: { p1Id: p1.id, p1Score: p1.score, p2Id: p2.id, p2Score: p2.score },
+                leaderboard: [
+                    { userId: p1.id, score: p1.score },
+                    { userId: p2.id, score: p2.score },
+                ]
+            }, (err, res) => {
+                if (err) {
+                    // Игра в памяти завершена — игроки получают итог без дельт
+                    // рейтинга; частичных записей в БД нет
+                    logger.error({ err }, 'finishGame: match finish tx rolled back');
+                    sendGameOver(null, null);
+                    return;
+                }
+                emitGameCoins(io, res);
+                checkAndAward(p1.id, { isBotGame: false, isWinner: p1.score > p2.score, category, maxCombo, failedFlips, gridSize, myScore: p1.score, oppScore: p2.score, hintsUsed: p1HintsUsed }, io);
+                checkAndAward(p2.id, { isBotGame: false, isWinner: p2.score > p1.score, category, maxCombo, failedFlips, gridSize, myScore: p2.score, oppScore: p1.score, hintsUsed: p2HintsUsed }, io);
+                questsService.updateProgress(p1.id, { isWinner: p1.score > p2.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p1.id]) || 0 }, io);
+                questsService.updateProgress(p2.id, { isWinner: p2.score > p1.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p2.id]) || 0 }, io);
+                sendGameOver(res.streaks || {}, res.ratings || null);
+            });
+
+            rematchKey = `${[p1.id, p2.id].sort().join('_')}_${Date.now()}`;
+            rematchService.createRematch(rematchKey, {
+                p1Id: p1.id, p2Id: p2.id,
+                p1Name: p1.name, p2Name: p2.name,
+                p1Avatar: p1.avatar || '😶', p2Avatar: p2.avatar || '😶',
+                category, gridSize
+            });
+        } else {
+            sendGameOver(null, null);
+        }
     }
+
+    debouncedInvalidateLeaderboard(io);
 }
 
 async function throttleCardClick(userId) {

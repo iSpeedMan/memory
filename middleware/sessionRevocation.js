@@ -38,4 +38,22 @@ function sessionRevocation(req, res, next) {
     });
 }
 
-module.exports = { sessionRevocation };
+/**
+ * Принудительное закрытие всех открытых WebSocket-соединений пользователя.
+ *
+ * Вызывается после успешного UPDATE с инкрементом sess_ver (сброс пароля
+ * по токену, смена пароля в профиле). HTTP-сессии со старой версией отзывает
+ * sessionRevocation-мидлвара при следующем запросе, но уже открытые
+ * WS-сокеты от HTTP-сессии не зависят — без этого вызова украденное
+ * соединение продолжало бы жить до переподключения. Клиент переподключится
+ * автоматически: новый хендшейк прочитает свежую sess_ver и пройдёт проверку.
+ *
+ * Импорт connections — ленивый, чтобы не тянуть websocket-граф в тесты
+ * и избежать циклической зависимости при загрузке модулей.
+ */
+function revokeUserSessions(userId) {
+    const { disconnectUser } = require('../websocket/state/connections');
+    disconnectUser(userId);
+}
+
+module.exports = { sessionRevocation, revokeUserSessions };

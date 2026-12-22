@@ -5,6 +5,7 @@ const conf = require('../../conf');
 const { isAdmin, getLang } = require('../../middleware/auth');
 const cache = require('../../middleware/apiCache');
 const i18n = require('../../public/js/i18n.js');
+const { revokeUserSessions } = require('../../middleware/sessionRevocation');
 
 const router = express.Router();
 
@@ -66,6 +67,10 @@ router.put('/users/:id', isAdmin, async (req, res) => {
             if (password) {
                 query += ', password = ?';
                 params.push(await bcrypt.hash(password, conf.bcryptRounds));
+                // Административная смена пароля отзывает сессии пользователя
+                // так же, как сброс по токену и смена в профиле: все сессии
+                // со старой версией (в т.ч. возможно украденные) отклоняются
+                query += ', sess_ver = COALESCE(sess_ver, 0) + 1';
             }
         } catch (e) {
             return res.status(500).json({ error: i18n.t('server_error', lang) });
@@ -77,6 +82,10 @@ router.put('/users/:id', isAdmin, async (req, res) => {
                 // Лидерборд хранит user_id — синхронизируем отображаемое имя
                 db.run('UPDATE leaderboard SET username = ? WHERE user_id = ?', [username, id], () => {});
                 cache.invalidate('admin:users', 'admin:stats');
+                if (password) {
+                    // Открытые WS-сокеты пользователя закрываются сразу
+                    revokeUserSessions(id);
+                }
             }
             res.json(err2 ? { error: i18n.t('login_busy_or_database_error', lang) } : { success: true });
         });

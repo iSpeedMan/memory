@@ -83,3 +83,25 @@ describe('sessionRevocation middleware', () => {
         expect(session.destroy).not.toHaveBeenCalled();
     });
 });
+
+// revokeUserSessions: принудительное закрытие открытых WS-сокетов пользователя
+// после смены/сброса пароля. HTTP-сессии отзывает middleware (тесты выше),
+// открытые WS-соединения от сессии не зависят — их закрывает io напрямую.
+describe('revokeUserSessions disconnects WS sockets', () => {
+    const { setIo } = require('../../websocket/state/connections');
+    const { revokeUserSessions } = require('../../middleware/sessionRevocation');
+
+    afterEach(() => setIo(null));
+
+    test('closes every socket in the user_<id> room', () => {
+        const calls = [];
+        setIo({ in: room => ({ disconnectSockets: close => calls.push([room, close]) }) });
+        revokeUserSessions(42);
+        expect(calls).toEqual([['user_42', true]]);
+    });
+
+    test('without io instance it is a quiet no-op', () => {
+        setIo(null);
+        expect(() => revokeUserSessions(1)).not.toThrow();
+    });
+});

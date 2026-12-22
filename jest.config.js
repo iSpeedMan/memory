@@ -19,9 +19,12 @@ module.exports = {
         'services/shopService.js',
         'services/coinsService.js',
         'services/ratingService.js',
+        'services/gameHistory.js',
         'middleware/rateLimit.js',
         'middleware/csrf.js',
-        'middleware/auth.js'
+        'middleware/auth.js',
+        'middleware/sessionRevocation.js',
+        'db/migrator.js'
     ],
     coverageThreshold: {
         global: {
@@ -32,7 +35,15 @@ module.exports = {
             branches: 35,
             functions: 40,
             lines: 40
-        }
+        },
+        // Ядро (аудит P3): деньги, рейтинг, финиш матча, отзыв сессий,
+        // миграции схемы и общий rate-стор — жёсткие пороги на файл.
+        './services/coinsService.js': { statements: 90, branches: 75, functions: 95, lines: 95 },
+        './services/ratingService.js': { statements: 90, branches: 88, functions: 85, lines: 92 },
+        './services/gameHistory.js': { statements: 90, branches: 80, functions: 90, lines: 95 },
+        './middleware/sessionRevocation.js': { statements: 100, branches: 100, functions: 100, lines: 100 },
+        './db/migrator.js': { statements: 90, branches: 75, functions: 90, lines: 90 },
+        './utils/rateStore.js': { statements: 95, branches: 80, functions: 100, lines: 95 }
     },
     testTimeout: 10000,
     clearMocks: true

@@ -170,17 +170,20 @@ app.get('/health', (req, res) => {
 });
 
 app.get('/ready', (req, res) => {
-    // Ready = базовая схема на месте И версии миграций применены целиком:
-    // частично накатанная схема не должна считаться готовой к трафику.
+    // Ready = базовая схема на месте И версии миграций применены целиком,
+    // И (при REDIS_REQUIRED=true) Redis доступен. Если Redis обязателен,
+    // его падение после старта — это деградация, которую мониторинг должен
+    // видеть по 503: сессии и rate-limit в этот момент фактически неработоспособны.
     const migrations = migrator.getStatus();
-    const ready = db.isReady === true && migrations.state === 'ok';
+    const redisReady = !conf.redis.required || redis.isAvailable;
+    const ready = db.isReady === true && migrations.state === 'ok' && redisReady;
     res.status(ready ? 200 : 503).json({
         status: ready ? 'ready' : 'not_ready',
         database: db.isReady ? 'ready' : 'initializing',
         migrations: migrations.state,
         redis: redis.isAvailable
             ? 'connected'
-            : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')
+            : (conf.redis.required ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled'))
     });
 });
 

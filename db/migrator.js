@@ -8,6 +8,9 @@
 // трафик со схемой, не дошедшей до актуальной версии. Повтор применённой
 // частично миграции безопасен ТОЛЬКО если каждый её стейтмент идемпотентен
 // (IF NOT EXISTS / guard) — это обязательное правило для новых миграций.
+// Строгость прогона: недоступный или пустой каталог миграций, отсутствие
+// обязательного 001_baseline.sql и правка уже применённого файла — это провал
+// прогона (failed), а не молчаливое «миграций нет, схема актуальна».
 'use strict';
 
 const fs = require('fs');
@@ -68,14 +71,11 @@ function checksum(text) {
 }
 
 function listFiles() {
-    try {
-        return fs.readdirSync(MIGRATIONS_DIR)
-            .filter(f => /^\d{3}_[A-Za-z0-9_]+\.sql$/.test(f))
-            .sort();
-    } catch (err) {
-        logger.warn({ err, dir: MIGRATIONS_DIR }, 'Migrations directory unavailable — no migrations to run');
-        return [];
-    }
+    // Ошибка чтения каталога — неисправимая конфигурация, а не «миграций нет»:
+    // молчаливый пустой список означал бы 'ok' на установке без каталога.
+    return fs.readdirSync(MIGRATIONS_DIR)
+        .filter(f => /^\d{3}_[A-Za-z0-9_]+\.sql$/.test(f))
+        .sort();
 }
 
 // Нарезка файла на операторы: строки-комментарии «--» выбрасываем, делим по «;».
@@ -92,7 +92,21 @@ async function runMigrations(db) {
     status.finishedAt = null;
     try {
         const files = listFiles();
-        if (files.length) {
+        // Пустой каталог — ошибка конфигурации, а не «миграций нет»: молчаливый
+        // пропуск означал бы 'ok' на установке, где миграции потерялись.
+        if (files.length === 0) {
+            throw new Error(`Migrations directory is empty: ${MIGRATIONS_DIR}`);
+        }
+        // Базовая миграция обязана присутствовать в настоящем каталоге проекта:
+        // её отсутствие означает сломанную установку. Для тестовых каталогов
+        // (MIGRATIONS_DIR) требование не применяется — там изолированные
+        // наборы файлов без baseline.
+        if (!process.env.MIGRATIONS_DIR && !files.includes(BASELINE_FILE)) {
+            throw new Error(`Required migration missing: ${BASELINE_FILE}`);
+        }
+        // Одиночный блок вместо прежнего if (files.length): после проверок выше
+        // каталог гарантированно непустой.
+        {
             // Журнал применённых миграций
             await query(db, `CREATE TABLE IF NOT EXISTS schema_migrations (
                 name VARCHAR(128) PRIMARY KEY,
@@ -137,9 +151,13 @@ async function runMigrations(db) {
                 }
                 const sum = checksum(content);
                 if (applied.has(file)) {
-                    // Применённые файлы не должны редактироваться — предупреждаем о расхождении
+                    // Применённые файлы редактировать нельзя: расхождение
+                    // контрольной суммы означает правку/подмену истории схемы.
+                    // Это провал прогона (гейт не пустит сервер), а не
+                    // предупреждение — иначе «исправленная история» прошла бы
+                    // незамеченной.
                     if (applied.get(file) !== sum) {
-                        logger.warn({ file }, 'Applied migration file changed on disk (checksum mismatch)');
+                        throw new Error(`Applied migration file changed on disk: ${file}`);
                     }
                     continue;
                 }

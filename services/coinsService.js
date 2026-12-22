@@ -14,10 +14,24 @@ function getCoins(userId, cb) {
 // При переданном ref начисление фиксируется в журнале coin_awards:
 // UNIQUE(user_id, ref) + INSERT IGNORE дают «не более одного раза» — повтор
 // того же события (retry, повторная проводка) баланс не меняет. Неизвестный
-// пользователь (FK-ошибка, приглушённая INSERT IGNORE) тоже даёт changes=0.
+// пользователь тоже даёт awarded=false.
 // Возвращает { awarded, balance }: awarded=false — начисления не было.
+//
+// Порядок операций важен для блокировок: СНАЧАЛА X-замок строки пользователя
+// (SELECT ... FOR UPDATE), потом INSERT в журнал. Проверка внешнего ключа у
+// INSERT берёт S-замок на родительскую строку users; если бы UPDATE делался
+// после INSERT (как раньше), две параллельные транзакции держали бы S и обе
+// ждали апгрейда до X — гарантированный дедлок (ловится стресс-пробой
+// параллельных финишей). FOR UPDATE первым запросом исключает апгрейд:
+// конкурентные начисления просто выстраиваются в очередь.
 async function awardInTx(tx, userId, amount, reason, ref) {
     if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) {
+        return { awarded: false, balance: 0 };
+    }
+    const locked = await tx.get('SELECT coins FROM users WHERE id = ? FOR UPDATE', [userId]);
+    if (!locked) {
+        // Пользователь не существует — раньше INSERT IGNORE глотал FK-ошибку,
+        // результат тот же (awarded=false), но без лишнего INSERT
         return { awarded: false, balance: 0 };
     }
     if (ref) {
@@ -26,9 +40,9 @@ async function awardInTx(tx, userId, amount, reason, ref) {
             [userId, String(ref).slice(0, 64), amount, String(reason || 'game').slice(0, 32), Date.now()]
         );
         if (!ins.changes) {
-            // Реф уже использован (или пользователь не существует) — не начисляем
-            const cur = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
-            return { awarded: false, balance: cur ? (cur.coins || 0) : 0 };
+            // Реф уже использован — не начисляем; баланс не менялся,
+            // возвращаем прочитанное значение
+            return { awarded: false, balance: locked.coins || 0 };
         }
     }
     await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, userId]);
@@ -55,8 +69,10 @@ function awardCoins(userId, amount, io, reason, ref) {
 
 // Списание атомарно: условие WHERE гарантирует, что баланс не уйдёт в минус
 // при параллельных списаниях; новый баланс читается внутри транзакции.
+// Сумма — целое число монет: дробные списания дают дробные балансы и
+// зависят от режимов округления MariaDB.
 function spendCoins(userId, amount, cb) {
-    if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) {
+    if (!userId || userId === 'bot_cpu' || !Number.isInteger(amount) || amount <= 0) {
         return cb(null, { ok: false, reason: 'invalid' });
     }
     db.transaction(async (tx) => {
@@ -85,7 +101,13 @@ function giftCoins(senderId, receiverId, amount, cb) {
             [amount, senderId, amount]
         );
         if (take.changes !== 1) return { ok: false, reason: 'not_enough' };
-        await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, receiverId]);
+        const give = await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, receiverId]);
+        if (give.changes !== 1) {
+            // Получатель исчез между проверкой в маршруте и переводом: без этой
+            // проверки монеты отправителя списались бы «в никуда» (FK users на
+            // саму себя нет). Бизнес-откат возвращает всё как было.
+            throw new db.TxRejected({ ok: false, reason: 'unknown_receiver' });
+        }
         const sRow = await tx.get('SELECT coins FROM users WHERE id = ?', [senderId]);
         const rRow = await tx.get('SELECT coins FROM users WHERE id = ?', [receiverId]);
         return {

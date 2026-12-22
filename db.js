@@ -91,7 +91,16 @@ class TxRejected extends Error {
     };
 
     dbWrapper.transaction = function(work) {
-        return new Promise((resolve, reject) => {
+        // Дедлок InnoDB (errno 1213) — штатно повторяемая ошибка: СУБД откатила
+        // транзакцию целиком, повтор с чистого листа корректен, т.к. work
+        // заново читает состояние внутри транзакции. Ретраится только сбой,
+        // TxRejected (бизнес-отказ) разрешается без повторов. Соперник по
+        // дедлоку к моменту повтора обычно уже завершился, поэтому короткий
+        // разброс паузы почти всегда приводит к успеху с первой попытки.
+        const DEADLOCK_ATTEMPTS = 3;
+        const isDeadlock = err => err && (err.code === 'ER_LOCK_DEADLOCK' || err.errno === 1213);
+
+        const runOnce = () => new Promise((resolve, reject) => {
             pool.getConnection((connectionErr, connection) => {
                 if (connectionErr) return reject(connectionErr);
                 connection.beginTransaction(async beginErr => {
@@ -128,6 +137,13 @@ class TxRejected extends Error {
                 });
             });
         });
+
+        const attempt = n => runOnce().catch(err => {
+            if (!isDeadlock(err) || n >= DEADLOCK_ATTEMPTS) throw err;
+            const backoffMs = 10 + Math.floor(Math.random() * 40); // 10–50 мс
+            return new Promise(resolve => setTimeout(resolve, backoffMs)).then(() => attempt(n + 1));
+        });
+        return attempt(1);
     };
 
     // Класс бизнес-отказа доступен сервисам: new db.TxRejected({ ok: false, ... })

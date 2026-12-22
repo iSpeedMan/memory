@@ -22,6 +22,15 @@ function emitToUser(userId, event, data) {
     if (_io) _io.to(`user_${userId}`).emit(event, data);
 }
 
+// Принудительное закрытие всех открытых WebSocket-соединений пользователя
+// (смена/сброс пароля). HTTP-сессии со старой версией отзывает middleware,
+// но открытые WS-сокеты живут независимо от HTTP-сессии — их закрываем
+// напрямую. Клиент переподключится автоматически: свежий хендшейк прочитает
+// актуальную sess_ver из стора и пройдёт проверку при коннекте.
+function disconnectUser(userId) {
+    if (_io) _io.in(`user_${userId}`).disconnectSockets(true);
+}
+
 function getUserSocketCount(userId) {
     let count = 0;
     for (const info of connectedSockets.values()) {
@@ -117,6 +126,7 @@ module.exports = {
     getIo,
     getOnlineCount,
     emitToUser,
+    disconnectUser,
     getUserSocketCount,
     broadcastServerInfo,
     broadcastAnnouncements,

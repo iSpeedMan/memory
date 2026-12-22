@@ -1,15 +1,28 @@
 const db = require('../db');
 const logger = require('../utils/logger');
 const coinsService = require('./coinsService');
+const ratingService = require('./ratingService');
 
 // data.rewards — необязательный массив наград [{ userId, amount, reason }],
 // начисляемых в той же транзакции, что и запись матча (этап 2.3): краш или
 // ошибка между INSERT и начислением больше не теряет награду, а реф
 // «game_<id матча>» в журнале coin_awards исключает повторное начисление.
-// callback(err, { gameId, coins }) — coins содержит фактические начисления.
+//
+// data.rating — необязательный блок { p1Id, p1Score, p2Id, p2Score } для PvP:
+// Elo считается В ТОЙ ЖЕ транзакции (аудит P2 — согласованность финиша).
+// Раньше финиш состоял из трёх независимых транзакций (история+награды →
+// Elo → серии), и сбой между ними оставлял «рейтинг без истории» или
+// «историю без наград». Теперь сбой любого шага откатывает всё разом.
+//
+// data.leaderboard — необязательный массив [{ userId, score }]: строки
+// лидерборда пишутся в той же транзакции (раньше — рассыпанные INSERT'ы
+// мимо транзакции).
+//
+// callback(err, { gameId, coins, ratings, streaks }).
 function addGameResult(data, callback) {
     const { player1Id, player2Id, player1Name, player2Name, player1Score, player2Score,
-            category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize, rewards } = data;
+            category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize,
+            rewards, rating, leaderboard } = data;
     let winnerId = null;
     if (player1Score > player2Score) {
         winnerId = player1Id;
@@ -40,8 +53,30 @@ function addGameResult(data, callback) {
                 coins.push({ userId: rw.userId, balance: award.balance, delta: rw.amount, reason: rw.reason || 'game' });
             }
         }
-        return { gameId, coins };
-    }).then(({ gameId, coins }) => callback(null, { gameId, coins }))
+        // Elo в той же транзакции: skipped (админ) и null (нет игрока) —
+        // не ошибка, просто без рейтинговых дельт
+        let ratings;
+        if (rating && rating.p1Id && rating.p2Id) {
+            const elo = await ratingService.applyMatchInTx(
+                tx, rating.p1Id, rating.p1Score, rating.p2Id, rating.p2Score
+            );
+            if (elo && elo.players) ratings = elo.players;
+        }
+        // Серии побед — тоже в общей транзакции (только для PvP-блока rating:
+        // бот-матчи серию не трогают, как и раньше)
+        const streaks = rating
+            ? await updateWinStreaksInTx(tx, rating.p1Id, rating.p1Score, rating.p2Id, rating.p2Score)
+            : {};
+        // Лидерборд: строка на игрока на матч. INSERT..SELECT подтягивает
+        // username и молча пропускает несуществующих пользователей — FK-безопасно
+        for (const lb of (leaderboard || [])) {
+            await tx.run(
+                'INSERT INTO leaderboard (user_id, username, category, score) SELECT id, username, ?, ? FROM users WHERE id = ?',
+                [category, lb.score, lb.userId]
+            );
+        }
+        return { gameId, coins, ratings, streaks };
+    }).then(({ gameId, coins, ratings, streaks }) => callback(null, { gameId, coins, ratings, streaks }))
       .catch(err => {
         logger.warn({ err }, 'gameHistory.addGameResult failed');
         if (callback) callback(err);
@@ -87,7 +122,7 @@ function getUserPvpStats(userId, callback) {
                  SUM(CASE WHEN winner_id IS NOT NULL AND winner_id != ? THEN 1 ELSE 0 END) AS losses
              FROM game_history
              WHERE player2_id = ? AND is_bot_game = 0
-         )`,
+         ) AS agg`,
         [userId, userId, userId, userId, userId, userId],
         callback
     );
@@ -176,10 +211,13 @@ function getHeadToHead(userId, otherId, callback) {
 }
 
 // Серия побед (PvP): победа +1, поражение сброс в 0, ничья не меняет.
-// Бот-игры серию не трогают вовсе. Возвращает map id → текущая серия,
-// чтобы событие gameOver сразу показало свежие значения.
-function updateWinStreaks(p1Id, p1Score, p2Id, p2Score, callback) {
-    if (!p1Id || !p2Id || p1Id === 'bot_cpu' || p2Id === 'bot_cpu') return callback(null, {});
+// Бот-игры серию не трогают вовсе. Ядро работает на переданной транзакции —
+// его вызывает общий финиш матча; updateWinStreaks оборачивает его в
+// db.transaction. Возвращает map id → текущая серия, чтобы событие gameOver
+// сразу показало свежие значения.
+async function updateWinStreaksInTx(tx, p1Id, p1Score, p2Id, p2Score) {
+    const map = {};
+    if (!p1Id || !p2Id || p1Id === 'bot_cpu' || p2Id === 'bot_cpu') return map;
     const upd = [];
     if (p1Score > p2Score) {
         upd.push({ id: p1Id, win: true });
@@ -189,27 +227,36 @@ function updateWinStreaks(p1Id, p1Score, p2Id, p2Score, callback) {
         upd.push({ id: p1Id, win: false });
     } // ничья: только читаем
 
-    db.transaction(async (tx) => {
-        for (const u of upd) {
-            if (u.win) {
-                await tx.run(
-                    `UPDATE users SET win_streak = COALESCE(win_streak, 0) + 1,
-                        best_streak = GREATEST(COALESCE(best_streak, 0), COALESCE(win_streak, 0) + 1)
-                     WHERE id = ?`,
-                    [u.id]
-                );
-            } else {
-                await tx.run('UPDATE users SET win_streak = 0 WHERE id = ?', [u.id]);
-            }
+    for (const u of upd) {
+        if (u.win) {
+            // Порядок присваиваний важен: MariaDB вычисляет SET слева направо,
+            // и уже присвоенное значение видно следующим предикату. Если
+            // сначала инкрементировать win_streak, best_streak посчитается от
+            // УЖЕ увеличенного значения и навсегда обгонит реальную серию на 1.
+            // Поэтому best_streak фиксируется от старого win_streak.
+            await tx.run(
+                `UPDATE users SET
+                    best_streak = GREATEST(COALESCE(best_streak, 0), COALESCE(win_streak, 0) + 1),
+                    win_streak = COALESCE(win_streak, 0) + 1
+                 WHERE id = ?`,
+                [u.id]
+            );
+        } else {
+            await tx.run('UPDATE users SET win_streak = 0 WHERE id = ?', [u.id]);
         }
-        const rows = await tx.all(
-            'SELECT id, COALESCE(win_streak, 0) AS streak FROM users WHERE id IN (?, ?)',
-            [p1Id, p2Id]
-        );
-        const map = {};
-        (rows || []).forEach(r => { map[String(r.id)] = r.streak || 0; });
-        return map;
-    }).then(map => callback(null, map)).catch(err => callback(err));
+    }
+    const rows = await tx.all(
+        'SELECT id, COALESCE(win_streak, 0) AS streak FROM users WHERE id IN (?, ?)',
+        [p1Id, p2Id]
+    );
+    (rows || []).forEach(r => { map[String(r.id)] = r.streak || 0; });
+    return map;
+}
+
+function updateWinStreaks(p1Id, p1Score, p2Id, p2Score, callback) {
+    db.transaction(tx => updateWinStreaksInTx(tx, p1Id, p1Score, p2Id, p2Score))
+        .then(map => callback(null, map))
+        .catch(err => callback(err));
 }
 
 module.exports = { addGameResult, getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats, getHeadToHead, updateWinStreaks };
