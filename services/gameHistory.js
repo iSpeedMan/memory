@@ -25,11 +25,18 @@ const outboxService = require('./outboxService');
 // P2-4). Воркер outboxService доводит квесты/достижения после коммита —
 // сбой БД в окне «матч записан, квесты ещё нет» больше не теряет прогресс.
 //
-// callback(err, { gameId, coins, ratings, streaks }).
+// data.finishKey — необязательный exactly-once ключ финиша (аудит 4, P1,
+// уникальность — миграция 006). Durable-журнал может повторить попытку
+// записи ПОСЛЕ того, как транзакция уже закоммитилась (краш процесса между
+// коммитом и снятием строки с журнала). Без ключа это означало бы второй
+// матч, повторное начисление монет и Elo; с ключом повтор находит
+// существующую игру и возвращает её id без каких-либо начислений.
+//
+// callback(err, { gameId, coins, ratings, streaks, duplicate? }).
 function addGameResult(data, callback) {
     const { player1Id, player2Id, player1Name, player2Name, player1Score, player2Score,
             category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize,
-            rewards, rating, leaderboard, outboxEvents } = data;
+            rewards, rating, leaderboard, outboxEvents, finishKey } = data;
     let winnerId = null;
     if (player1Score > player2Score) {
         winnerId = player1Id;
@@ -42,15 +49,21 @@ function addGameResult(data, callback) {
     const sortedRewards = (rewards || []).slice().sort((x, y) => Number(x.userId) - Number(y.userId));
 
     db.transaction(async (tx) => {
+        // Exactly-once (аудит 4, P1): финиш с таким ключом уже записан —
+        // это повтор из durable-журнала после краша. Ничего не начисляем
+        const dup = finishKey
+            ? await tx.get('SELECT id FROM game_history WHERE finish_key = ?', [finishKey])
+            : null;
+        if (dup) return { gameId: dup.id, coins: [], ratings: null, streaks: {}, duplicate: true };
         const res = await tx.run(
             `INSERT INTO game_history
                 (player1_id, player2_id, player1_name, player2_name,
                  player1_score, player2_score, winner_id, category, is_bot_game, bot_difficulty,
-                 failed_flips, max_combo, grid_size)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 failed_flips, max_combo, grid_size, finish_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [player1Id, player2Id || null, player1Name, player2Name,
              player1Score, player2Score, winnerId, category, isBotGame ? 1 : 0, botDifficulty || null,
-             failedFlips || 0, maxCombo || 0, gridSize || 6]
+             failedFlips || 0, maxCombo || 0, gridSize || 6, finishKey || null]
         );
         const gameId = res.lastID;
         const coins = [];
@@ -86,7 +99,7 @@ function addGameResult(data, callback) {
         // и событие закоммичены, либо откатилось всё разом
         await outboxService.enqueueMatchCompletedInTx(tx, outboxEvents, gameId);
         return { gameId, coins, ratings, streaks };
-    }).then(({ gameId, coins, ratings, streaks }) => callback(null, { gameId, coins, ratings, streaks }))
+    }).then(({ gameId, coins, ratings, streaks, duplicate }) => callback(null, { gameId, coins, ratings, streaks, duplicate }))
       .catch(err => {
         logger.warn({ err }, 'gameHistory.addGameResult failed');
         if (callback) callback(err);

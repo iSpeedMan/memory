@@ -1,5 +1,24 @@
 'use strict';
-const { escHtml, cleanRoomData } = require('../../utils/helpers');
+const { escHtml, cleanRoomData, hashSessionId } = require('../../utils/helpers');
+
+// hashSessionId (аудит 4, P2): единый SHA-256 идентификатора сессии для
+// revoked_sessions и имён WS-комнат — сырой id нигде не хранится
+describe('hashSessionId', () => {
+    test('даёт детерминированный sha256-hex', () => {
+        const a = hashSessionId('sess-abc');
+        const b = hashSessionId('sess-abc');
+        expect(a).toBe(b);
+        expect(a).toMatch(/^[0-9a-f]{64}$/);
+        expect(a).not.toContain('sess-abc');
+    });
+
+    test('разные сессии — разные хеши; без id — null', () => {
+        expect(hashSessionId('sess-1')).not.toBe(hashSessionId('sess-2'));
+        expect(hashSessionId(null)).toBeNull();
+        expect(hashSessionId(undefined)).toBeNull();
+        expect(hashSessionId('')).toBeNull();
+    });
+});
 
 describe('escHtml', () => {
     test('returns empty string for falsy values', () => {

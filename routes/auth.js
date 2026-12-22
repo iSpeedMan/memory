@@ -215,19 +215,43 @@ router.post('/login', authLimiter, (req, res) => {
 router.post('/logout', (req, res) => {
     const userId = req.session.userId;
     const sessionId = req.sessionID;
-    req.session.destroy((err) => {
-        res.clearCookie('connect.sid');
-        // Аудит 3, P1: HTTP-сессия уничтожена, но уже открытые WS-сокеты от
-        // неё не зависят — закрываем напрямую. Точечно: только сокеты ЭТОЙ
-        // сессии (sessionId привязан в хендшейке), устройства с другими
-        // валидными сессиями не страдают. Импорт ленивый — как в
-        // sessionRevocation, чтобы не тянуть websocket-граф в маршруты.
-        if (userId && sessionId) {
-            const { disconnectSession } = require('../websocket/state/connections');
-            disconnectSession(userId, sessionId);
-        }
-        res.json({ success: true });
-    });
+    const lang = getLang(req);
+    const afterRevoke = (revErr) => {
+        if (revErr) logger.warn({ err: revErr, userId }, 'logout: session revocation write failed');
+        req.session.destroy((err) => {
+            if (err) {
+                // Аудит 4, P2: стор не смог уничтожить сессию — рапортовать об
+                // успехе нельзя: браузер почистит cookie, а украденная копия
+                // осталась бы рабочей. Fail-closed: 503, cookie НЕ чистим
+                // (сессия ещё жива), WS-сокеты не трогаем — отзыв уже
+                // зафиксирован в БД и добьёт сессию при следующем запросе.
+                logger.warn({ err, userId }, 'logout: session destroy failed — failing closed');
+                return res.status(503).json({ error: i18n.t('server_error', lang) });
+            }
+            res.clearCookie('connect.sid');
+            // Аудит 3, P1: HTTP-сессия уничтожена, но уже открытые WS-сокеты от
+            // неё не зависят — закрываем напрямую. Точечно: только сокеты ЭТОЙ
+            // сессии (sessionId привязан в хендшейке), устройства с другими
+            // валидными сессиями не страдают. Импорт ленивый — как в
+            // sessionRevocation, чтобы не тянуть websocket-граф в маршруты.
+            if (userId && sessionId) {
+                const { disconnectSession } = require('../websocket/state/connections');
+                disconnectSession(userId, sessionId);
+            }
+            res.json({ success: true });
+        });
+    };
+    // Аудит 4, P2: отзыв сессии на уровне БД ДО уничтожения в сторе. Если
+    // destroy в Redis упадёт, украденная копия cookie останется в сторе
+    // валидной — но sessionRevocation-мидлвара увидит хеш в revoked_sessions
+    // и отклонит её. Сбой записи здесь не критичен: это defense-in-depth
+    // поверх destroy, а не первичный механизм. Анонимной сессии отзывать нечего.
+    if (userId && sessionId) {
+        const { revokeSession } = require('../middleware/sessionRevocation');
+        revokeSession(sessionId, afterRevoke);
+    } else {
+        afterRevoke();
+    }
 });
 
 router.get('/session', (req, res) => {

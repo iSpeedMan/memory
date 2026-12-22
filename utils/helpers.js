@@ -1,8 +1,22 @@
 const conf = require('../conf');
+const crypto = require('crypto');
 
 function escHtml(str) {
     if (!str) return '';
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/**
+ * SHA-256 идентификатора HTTP-сессии (аудит 4, P2). Один источник для трёх
+ * потребителей: строка в revoked_sessions (логаут + middleware), имя
+ * WS-комнаты сессии и свёртка в middleware. Сырой sessionID не хранится ни
+ * в БД, ни в именах комнат — только производный хеш.
+ * Без идентификатора возвращает null — вызывающий код трактует это как
+ * «отзыв/привязка невозможны», а не «хеш пустой строки».
+ */
+function hashSessionId(sessionId) {
+    if (!sessionId) return null;
+    return crypto.createHash('sha256').update(String(sessionId)).digest('hex');
 }
 
 /**
@@ -74,4 +88,4 @@ function cleanRoomData(room) {
     return data;
 }
 
-module.exports = { escHtml, cleanRoomData, localDateString, isPrivateIp };
+module.exports = { escHtml, cleanRoomData, localDateString, isPrivateIp, hashSessionId };

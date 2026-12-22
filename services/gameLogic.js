@@ -5,7 +5,9 @@ const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
 const { addGameResult } = require('./gameHistory');
 const outboxService = require('./outboxService');
+const finishJournal = require('./finishJournal');
 const { playBotTurn } = require('./botLogic');
+const crypto = require('crypto');
 const { cleanChatHistory } = require('../websocket/chatHandlers');
 const coinsService = require('./coinsService');
 const hintSettings = require('./hintSettings');
@@ -32,17 +34,24 @@ function debouncedInvalidateLeaderboard(io) {
 // ни истории, ни наград, ни Elo), повтор начинается с чистого листа — реф
 // coin_awards тоже откатился, двойного начисления не будет. Дедлоки уже
 // ретраятся внутри db.transaction, здесь ловим более долгие сбои.
-// Попытки: сразу, +300 мс, +1000 мс. Если БД недоступна дольше ~1,3 с —
-// завершаем игру по старому сценарию (sendGameOver без дельт, комната
-// удаляется) и фиксируем потерю в error-логе: бесконечно висящий экран
-// итогов для игроков хуже редкой потери статистики при полном отказе БД.
+// Попытки: сразу, +300 мс, +1000 мс. Дальше включается durable-журнал
+// (аудит 4, P1): payload уже на диске, попытки продолжаются с нарастающим
+// интервалом и переживают рестарт процесса — результат матча не теряется.
+// Колбэк вызывается дважды: сначала cb(err) («отложено, покажи итог без
+// дельт»), затем после фактической записи cb(null, res) — обновить экран.
 const FINISH_RETRY_DELAYS_MS = [300, 1000];
 
 function recordFinish(data, cb, attempt = 0) {
     addGameResult(data, (err, res) => {
-        if (!err || attempt >= FINISH_RETRY_DELAYS_MS.length) return cb(err, res);
-        logger.warn({ err, attempt: attempt + 1 }, 'finishGame: record failed — retrying');
-        setTimeout(() => recordFinish(data, cb, attempt + 1), FINISH_RETRY_DELAYS_MS[attempt]);
+        if (!err) return cb(null, res);
+        if (attempt < FINISH_RETRY_DELAYS_MS.length) {
+            logger.warn({ err, attempt: attempt + 1 }, 'finishGame: record failed — retrying');
+            return setTimeout(() => recordFinish(data, cb, attempt + 1), FINISH_RETRY_DELAYS_MS[attempt]);
+        }
+        // Быстрые ретраи исчерпаны: payload на диске (записан до первой
+        // попытки), попытки продолжит журнал
+        finishJournal.defer(data, cb);
+        cb(err, null);
     });
 }
 
@@ -247,12 +256,11 @@ function finishGame(io, room, roomId) {
 
     let rematchKey = null;
 
-    // Серия побед считается только в PvP. emit gameOver И ВСЮ очистку комнаты
-    // выполняем после фиксации финиша в БД — иначе событие могло бы уйти в уже
-    // удалённую/очищенную комнату. Рейтинг (Elo) тоже только для PvP и тоже
-    // считается до отправки gameOver, чтобы экран итогов сразу показал дельты
-    // (+24 / −18).
-    const sendGameOver = (streaks, ratings) => {
+    // Экран итогов и очистка комнаты разделены (аудит 4, P1): при отложенной
+    // записи финиша игроки сразу получают итоговый экран (без дельт), но
+    // комната остаётся жить — когда durable-журнал доведёт запись до БД,
+    // экран обновится настоящими дельтами и только тогда комната удалится.
+    const emitGameOver = (streaks, ratings) => {
         const payload = {
             players: room.players.map(p => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score })),
             failedFlips: room.failedFlips || 0,
@@ -264,6 +272,9 @@ function finishGame(io, room, roomId) {
         if (streaks) payload.streaks = streaks;
         if (ratings) payload.ratings = ratings;
         io.to(roomId).emit('gameOver', payload);
+    };
+
+    const cleanupRoom = () => {
         cleanChatHistory(roomId);
         // Освобождаем inGameUsers ДО удаления комнаты (пока есть доступ к players)
         room.players.forEach(p => {
@@ -271,6 +282,11 @@ function finishGame(io, room, roomId) {
         });
         deleteRoom(roomId);
         broadcastRoomsList(io);
+    };
+
+    const sendGameOver = (streaks, ratings) => {
+        emitGameOver(streaks, ratings);
+        cleanupRoom();
     };
 
     if (room.isBotMatch) {
@@ -283,6 +299,9 @@ function finishGame(io, room, roomId) {
             const outcome = isWinner ? 'win' : isDraw ? 'draw' : 'loss';
             const reward = isWinner ? winCoins : isDraw ? drawCoins : lossCoins;
             const humanHintsUsed = (room.hintsState && room.hintsState[human.id]) ? (room.hintsState[human.id].count || 0) : 0;
+            // Exactly-once ключ финиша (аудит 4, P1): единый для быстрых
+            // ретраев и журнала; уникальность в БД — миграция 006
+            const finishKey = crypto.randomUUID();
             // Событие побочных эффектов для outbox (аудит 3, P2-4): контекст
             // игрока для квестов (персональное комбо) и проверок достижений
             const outboxEvents = [{
@@ -304,19 +323,24 @@ function finishGame(io, room, roomId) {
                 rewards: [{ userId: human.id, amount: reward, reason: outcome }],
                 // Лидерборд — в общей транзакции финиша (аудит P2)
                 leaderboard: [{ userId: human.id, score: human.score }],
-                outboxEvents
+                outboxEvents,
+                finishKey
             }, (err, res) => {
                 if (err) {
-                    // Ретраи исчерпаны: игра в памяти завершена в любом случае;
-                    // в БД нет частичных записей — транзакция финиша откатилась
-                    logger.error({ err }, 'finishGame: bot match not recorded (tx rolled back)');
-                } else {
-                    emitGameCoins(io, res);
-                    // Квесты/достижения больше не выполняются здесь напрямую:
-                    // они опубликованы событием в транзакции финиша, воркер
-                    // outbox доводит их после коммита (kick — мгновенный запуск)
-                    outboxService.kick();
+                    // Быстрые ретраи исчерпаны, финиш отложен в durable-журнал:
+                    // в БД нет частичных записей, попытки продолжаются. Игроки
+                    // видят итог без дельт, комната НЕ удаляется — когда запись
+                    // дойдёт до БД, экран обновится и комната очистится
+                    logger.error({ err, finishKey }, 'finishGame: bot match deferred to finish journal');
+                    room.finishing = true;
+                    emitGameOver(null, null);
+                    return;
                 }
+                emitGameCoins(io, res);
+                // Квесты/достижения больше не выполняются здесь напрямую:
+                // они опубликованы событием в транзакции финиша, воркер
+                // outbox доводит их после коммита (kick — мгновенный запуск)
+                outboxService.kick();
                 sendGameOver(null, null);
             });
         } else {
@@ -331,6 +355,8 @@ function finishGame(io, room, roomId) {
             const p2Outcome = p2.score > p1.score ? 'win' : p2.score === p1.score ? 'draw' : 'loss';
             const p1Reward = p1Outcome === 'win' ? winCoins : p1Outcome === 'draw' ? drawCoins : lossCoins;
             const p2Reward = p2Outcome === 'win' ? winCoins : p2Outcome === 'draw' ? drawCoins : lossCoins;
+            // Exactly-once ключ финиша (аудит 4, P1) — как в бот-ветке
+            const finishKey = crypto.randomUUID();
             // События побочных эффектов обоих игроков для outbox (аудит 3, P2-4)
             const outboxEvents = [
                 {
@@ -364,13 +390,17 @@ function finishGame(io, room, roomId) {
                     { userId: p1.id, score: p1.score },
                     { userId: p2.id, score: p2.score },
                 ],
-                outboxEvents
+                outboxEvents,
+                finishKey
             }, (err, res) => {
                 if (err) {
-                    // Ретраи исчерпаны: игра в памяти завершена — игроки получают
-                    // итог без дельт рейтинга; частичных записей в БД нет
-                    logger.error({ err }, 'finishGame: match finish tx rolled back');
-                    sendGameOver(null, null);
+                    // Быстрые ретраи исчерпаны, финиш отложен в durable-журнал
+                    // (аудит 4, P1): результат матча больше не теряется. Игроки
+                    // получают итог без дельт, комната остаётся — после записи
+                    // в БД экран обновится настоящими дельтами
+                    logger.error({ err, finishKey }, 'finishGame: match finish deferred to finish journal');
+                    room.finishing = true;
+                    emitGameOver(null, null);
                     return;
                 }
                 emitGameCoins(io, res);

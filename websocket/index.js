@@ -18,6 +18,9 @@ const logger = require('../utils/logger');
 const coinsService = require('../services/coinsService');
 const friendNotifier = require('../services/friendNotifier');
 const outboxService = require('../services/outboxService');
+const finishJournal = require('../services/finishJournal');
+const scheduler = require('../services/scheduler');
+const sessionRevocation = require('../middleware/sessionRevocation');
 
 const {
     connectedSockets,
@@ -26,6 +29,7 @@ const {
     setIo,
     getOnlineCount,
     emitToUser,
+    sessionRoom,
     broadcastServerInfo,
     broadcastAnnouncements,
     getUserSocketCount,
@@ -55,6 +59,12 @@ function initWebSocket(io) {
     // Transactional outbox (аудит 3, P2-4): бэкстоп-опрос отложенных событий
     // квестов/достижений; мгновенный толчок после финиша делает kick()
     outboxService.init(io);
+    // Durable-журнал финишей (аудит 4, P1): дочитываем незаписанные матчи
+    // с диска — рестарт процесса посреди отказа БД ничего не теряет
+    finishJournal.recover(io);
+    // Чистка просроченных отзывов сессий (аудит 4, P2): cookie живёт 24 ч,
+    // отзывы старше 48 ч уже не нужны
+    scheduler.add('revoke-prune', 6 * 60 * 60 * 1000, () => sessionRevocation.pruneRevokedSessions(), { delayMs: 60000 });
 
     const roomCleanupInterval = setInterval(() => cleanupOldRooms(io), 5 * 60 * 1000);
     const heartbeatInterval = setInterval(() => {
@@ -111,6 +121,11 @@ function initWebSocket(io) {
 
         socket.join('lobby');
         socket.join(`user_${userId}`);
+        // Комната сессии (аудит 4, P2): делает logout-отключение сессии
+        // распределённым — io.in(sess_...).disconnectSockets доезжает до
+        // сокетов этой сессии на ЛЮБОМ инстансе через Redis-adapter
+        const sessRoom = sessionRoom(socket.data.sessionId);
+        if (sessRoom) socket.join(sessRoom);
         connectedSockets.set(socket.id, { userId, sessionId: socket.data.sessionId, lastPing: Date.now() });
 
         if (getUserSocketCount(userId) === 1) {

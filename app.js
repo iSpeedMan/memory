@@ -171,19 +171,24 @@ app.get('/health', (req, res) => {
 
 app.get('/ready', (req, res) => {
     // Ready = базовая схема на месте И версии миграций применены целиком,
-    // И (при REDIS_REQUIRED=true) Redis доступен. Если Redis обязателен,
-    // его падение после старта — это деградация, которую мониторинг должен
-    // видеть по 503: сессии и rate-limit в этот момент фактически неработоспособны.
+    // И (при REDIS_REQUIRED=true) Redis доступен, И (там же) инициализировался
+    // Socket.IO Redis-adapter (аудит 4, P2): без adapter события не ходят
+    // между инстансами, хотя основной Redis-клиент здоров — это деградация,
+    // которую мониторинг обязан видеть по 503. Если Redis не обязателен,
+    // провал adapter готовности не отменяет (одиночный инстанс работает).
     const migrations = migrator.getStatus();
     const redisReady = !conf.redis.required || redis.isAvailable;
-    const ready = db.isReady === true && migrations.state === 'ok' && redisReady;
+    const adapterState = require('./websocket/adapterState').isReady();
+    const adapterReady = !conf.redis.required || adapterState !== false;
+    const ready = db.isReady === true && migrations.state === 'ok' && redisReady && adapterReady;
     res.status(ready ? 200 : 503).json({
         status: ready ? 'ready' : 'not_ready',
         database: db.isReady ? 'ready' : 'initializing',
         migrations: migrations.state,
         redis: redis.isAvailable
             ? 'connected'
-            : (conf.redis.required ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled'))
+            : (conf.redis.required ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')),
+        redis_adapter: adapterState === null ? 'disabled' : (adapterState ? 'ok' : 'down')
     });
 });
 

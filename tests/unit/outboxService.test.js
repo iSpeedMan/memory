@@ -116,6 +116,26 @@ describe('outbox: полный путь финиша', () => {
 });
 
 describe('outbox: атомарность фазы квестов и dead-letter', () => {
+    test('строка с исчерпанными попытками после краша воркера уходит в dead-letter (recovery)', async () => {
+        // Аудит 4, P2: краш на последней попытке — attempts = MAX_ATTEMPTS,
+        // processed_at пуст, лок отсутствует. Обычная выборка (attempts < MAX)
+        // такую строку уже не видит; recovery-проход обязан отправить её в
+        // dead-letter, иначе она зависает навсегда
+        await run(
+            "INSERT INTO event_outbox (type, payload, created_at, attempts) VALUES ('match_completed', ?, ?, ?)",
+            [JSON.stringify({ gameId: null, events: [{ userId: userA, quest: { isWinner: true, maxCombo: 0 }, check: { isBotGame: true, isWinner: true, botDifficulty: 'easy', gridSize: 6, maxCombo: 0, failedFlips: 0, hintsUsed: 0, category: 'cats', myScore: 1, oppScore: 0 } }] }), Date.now(), outboxService.MAX_ATTEMPTS]
+        );
+
+        expect(await outboxService.processPending(null)).toBe(1);
+        const row = await getP('SELECT processed_at, last_error, attempts FROM event_outbox');
+        expect(row.processed_at).not.toBeNull();
+        expect(row.last_error).toBeTruthy();
+        expect(Number(row.attempts)).toBe(outboxService.MAX_ATTEMPTS);
+        // Recovery НЕ пытается обработать строку заново — квесты не применены
+        const q = await getP('SELECT COUNT(*) AS c FROM user_quests WHERE user_id = ?', [userA]);
+        expect(Number(q.c)).toBe(0);
+    });
+
     test('сбой инкремента одного игрока откатывает прогресс всех и завершается dead-letter', async () => {
         const ghostId = 987654321; // пользователя нет — FK user_quests отвергнет вставку
         await run(

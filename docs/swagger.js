@@ -703,6 +703,68 @@ const options = {
                 },
             },
 
+            '/admin/outbox': {
+                get: {
+                    tags: ['Admin'],
+                    summary: 'Состояние transactional outbox',
+                    description: 'Число необработанных событий и список dead-letter (последние 50): события квестов/достижений, не обработанные за максимум попыток.',
+                    responses: {
+                        200: {
+                            description: 'Статистика',
+                            content: {
+                                'application/json': {
+                                    schema: {
+                                        type: 'object',
+                                        properties: {
+                                            pending: { type: 'integer' },
+                                            dead: {
+                                                type: 'array',
+                                                items: {
+                                                    type: 'object',
+                                                    properties: {
+                                                        id: { type: 'integer' },
+                                                        type: { type: 'string' },
+                                                        attempts: { type: 'integer' },
+                                                        last_error: { type: 'string', nullable: true },
+                                                        created_at: { type: 'integer' },
+                                                        processed_at: { type: 'integer', nullable: true },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        403: { description: 'Нет прав', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+            },
+
+            '/admin/outbox/{id}/requeue': {
+                post: {
+                    tags: ['Admin'],
+                    summary: 'Повторная постановка события outbox в очередь',
+                    description: 'Сбрасывает attempts/флаги у dead-letter строки; воркер заберёт её на ближайшем тике.',
+                    parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+                    responses: {
+                        200: { description: 'Число переставленных строк', content: { 'application/json': { schema: { type: 'object', properties: { requeued: { type: 'integer' } } } } } },
+                        403: { description: 'Нет прав', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+            },
+
+            '/admin/outbox/requeue-all': {
+                post: {
+                    tags: ['Admin'],
+                    summary: 'Массовая повторная постановка dead-letter',
+                    responses: {
+                        200: { description: 'Число переставленных строк', content: { 'application/json': { schema: { type: 'object', properties: { requeued: { type: 'integer' } } } } } },
+                        403: { description: 'Нет прав', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+                    },
+                },
+            },
+
             '/admin/categories': {
                 get: {
                     tags: ['Admin'],

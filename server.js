@@ -48,14 +48,17 @@ async function startServer() {
 
     let _ioSubClient = null;
     if (redis.isAvailable) {
+        const adapterState = require('./websocket/adapterState');
         try {
             const { createAdapter } = require('@socket.io/redis-adapter');
             _ioSubClient = redis.client.duplicate();
             await _ioSubClient.connect();
             io.adapter(createAdapter(redis.client, _ioSubClient));
+            adapterState.setReady(true);
             logger.info('[Redis] Socket.IO Redis adapter enabled (horizontal scaling ready)');
         } catch (err) {
             logger.warn({ err }, '[Redis] Socket.IO adapter setup failed, using default in-memory adapter');
+            adapterState.setReady(false);
             if (_ioSubClient) { try { _ioSubClient.destroy(); } catch (_) {} }
             _ioSubClient = null;
         }

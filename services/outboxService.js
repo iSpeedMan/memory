@@ -140,15 +140,31 @@ async function processOne(row, io, now) {
  * Возвращает число обработанных строк (для логов/диагностики).
  */
 async function processPending(io) {
+    const now = Date.now();
+    // Recovery (аудит 4, P2): строки, у которых попытки исчерпаны, но
+    // processed_at не стоит. Обычный воркер их больше не выбирает
+    // (attempts < MAX_ATTEMPTS ложно), поэтому после краша на последней
+    // попытке строка зависала навсегда. Лок уже истёк (или его не было) —
+    // отправляем в dead-letter гарантированно, не пытаясь обработать заново.
+    const stuck = await queryAll(
+        'SELECT id, payload FROM event_outbox WHERE processed_at IS NULL AND attempts >= ?' +
+        ' AND (locked_until IS NULL OR locked_until < ?) ORDER BY id ASC LIMIT ?',
+        [MAX_ATTEMPTS, now, BATCH_LIMIT]
+    );
+    for (const row of stuck) {
+        await deadLetter(row, new Error('attempts exhausted (worker crash recovery)'));
+    }
+    let recovered = stuck.length;
+
     const rows = await queryAll(
         'SELECT id, type, payload FROM event_outbox WHERE processed_at IS NULL AND attempts < ? ORDER BY id ASC LIMIT ?',
         [MAX_ATTEMPTS, BATCH_LIMIT]
     );
     let processed = 0;
     for (const row of rows) {
-        if (await processOne(row, io || getIo(), Date.now())) processed++;
+        if (await processOne(row, io || getIo(), now)) processed++;
     }
-    return processed;
+    return processed + recovered;
 }
 
 // Мгновенный толчок воркера после коммита финиша (fire-and-forget)

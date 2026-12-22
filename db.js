@@ -190,6 +190,8 @@ class TxRejected extends Error {
         is_bot_game TINYINT DEFAULT 0, bot_difficulty VARCHAR(20),
         failed_flips INT DEFAULT 0, max_combo INT DEFAULT 0, grid_size INT DEFAULT 6,
         played_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        finish_key VARCHAR(64) NULL,
+        UNIQUE KEY idx_game_history_finish (finish_key),
         INDEX idx_p1 (player1_id), INDEX idx_p2 (player2_id), INDEX idx_date (played_at DESC)
     )`);
 
@@ -292,6 +294,15 @@ class TxRejected extends Error {
         user_id INT NOT NULL, announcement_id INT NOT NULL,
         claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, announcement_id)
+    )`);
+    // Отзыв конкретных HTTP-сессий на уровне БД (аудит 4, P2): логаут пишет
+    // SHA-256 от sessionID сюда ДО уничтожения сессии в сторе — если destroy
+    // в Redis упал, украденная копия cookie всё равно отклоняется
+    // sessionRevocation-мидлварой. Миграция 007 создаёт ту же таблицу —
+    // для обновляемой установки обе записи идемпотентны (образец — coin_awards).
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS revoked_sessions (
+        session_hash CHAR(64) PRIMARY KEY,
+        revoked_at BIGINT NOT NULL
     )`);
     // История рейтинга: дельты Elo по матчам (графики, анти-фарм)
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS rating_history (

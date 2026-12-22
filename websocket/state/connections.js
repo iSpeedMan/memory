@@ -1,5 +1,6 @@
 const redis = require('../../services/redis');
 const conf = require('../../conf');
+const { hashSessionId } = require('../../utils/helpers');
 
 const connectedSockets = new Map();
 let _io = null;
@@ -9,6 +10,18 @@ const HEARTBEAT_TIMEOUT = conf.heartbeatTimeoutMs;
 const REDIS_SERVER_INFO_KEY  = 'metro:server:info';
 const REDIS_ANNOUNCEMENTS_KEY = 'metro:server:announcements';
 const REDIS_CACHE_TTL = 86400; // 24 часа
+
+/**
+ * Имя WS-комнаты конкретной HTTP-сессии (аудит 4, P2). Сокет вступает в неё
+ * в хендшейке, поэтому logout может отключать сессию РАСПРЕДЕЛЁННО:
+ * io.in(room).disconnectSockets уходит через Redis-adapter на все инстансы,
+ * в отличие от перебора локального Map. В имени — SHA-256 от sessionID:
+ * сырой идентификатор сессии не светится в именах комнат.
+ */
+function sessionRoom(sessionId) {
+    const hash = hashSessionId(sessionId);
+    return hash ? `sess_${hash.slice(0, 16)}` : null;
+}
 
 function setIo(io) { _io = io; }
 function getIo() { return _io; }
@@ -36,8 +49,16 @@ function disconnectUser(userId) {
 // Смена пароля убивает все устройства (disconnectUser), выход из аккаунта —
 // только конкретную сессию: сокеты других устройств остаются валидными.
 // sessionId привязывается к сокету в хендшейке (websocket/auth.js).
+//
+// Распределённый сценарий (аудит 4, P2): сокеты сессии могут жить на разных
+// инстансах, поэтому основной механизм — комната сессии и
+// io.in(...).disconnectSockets, который Redis-adapter доставляет всем
+// инстансам. Локальный перебор Map оставлен подстраховкой для сокетов,
+// не успевших вступить в комнату (гонка между хендшейком и logout).
 function disconnectSession(userId, sessionId) {
     if (!_io || !sessionId) return 0;
+    const room = sessionRoom(sessionId);
+    if (room) _io.in(room).disconnectSockets(true);
     let closed = 0;
     for (const [socketId, info] of connectedSockets) {
         if (info.userId === userId && info.sessionId === sessionId) {
@@ -142,6 +163,7 @@ module.exports = {
     HEARTBEAT_TIMEOUT,
     setIo,
     getIo,
+    sessionRoom,
     getOnlineCount,
     emitToUser,
     disconnectUser,
