@@ -105,7 +105,12 @@ module.exports = {
     },
 
     redis: {
-        url: env.REDIS_URL || null
+        url: env.REDIS_URL || null,
+        // Явная политика Redis: true — без доступного Redis сервер не стартует
+        // (сессии и rate-limit обязаны жить в Redis). Специально НЕ завязано
+        // на NODE_ENV: на текущем сервере production-режим сознательно не
+        // включается, а гейт нужен именно там, где Redis реально требуется.
+        required: env.REDIS_REQUIRED === 'true'
     },
 
     // TTL кэшей (мс) — централизованно, тюнинг в одном месте.

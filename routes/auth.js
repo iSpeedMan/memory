@@ -83,7 +83,9 @@ router.post('/reset-password', authLimiter, async (req, res) => {
         if (err || !user) return res.status(400).json({ error: i18n.t('token_expired', lang) });
         try {
             const hash = await bcrypt.hash(newPassword, conf.bcryptRounds);
-            db.run('UPDATE users SET password = ?, reset_token = NULL, reset_expires = NULL WHERE id = ?', [hash, user.id], (err) => {
+            // Инкремент версии сессий: все существующие сессии пользователя
+            // (включая возможно украденную) становятся невалидными
+            db.run('UPDATE users SET password = ?, reset_token = NULL, reset_expires = NULL, sess_ver = COALESCE(sess_ver, 0) + 1 WHERE id = ?', [hash, user.id], (err) => {
                 res.json(err ? { error: i18n.t('saving_error', lang) } : { success: true });
             });
         } catch (e) {
@@ -127,6 +129,8 @@ router.post('/register', registerLimiter, async (req, res) => {
             req.session.userId = result.newId;
             req.session.username = username;
             req.session.avatar = '😶';
+            // Новый пользователь: версия сессий начинается с дефолтного 0
+            req.session.sessVer = 0;
             req.session.csrfToken = crypto.randomBytes(32).toString('hex');
             req.session.save((sErr) => {
                 if (sErr) return res.status(500).json({ error: i18n.t('server_error', lang) });
@@ -167,6 +171,9 @@ router.post('/login', authLimiter, (req, res) => {
                 req.session.userId = row.id;
                 req.session.username = row.username;
                 req.session.avatar = row.avatar || '😶';
+                // Версия сессии: сверяется с users.sess_ver при каждом запросе
+                // (middleware/sessionRevocation); сброс пароля делает старые сессии невалидными
+                req.session.sessVer = Number(row.sess_ver || 0);
                 req.session.csrfToken = crypto.randomBytes(32).toString('hex');
                 req.session.save((sErr) => {
                     if (sErr) return res.status(500).json({ error: i18n.t('server_error', lang) });
@@ -322,10 +329,14 @@ router.post('/profile', async (req, res) => {
     const safeGender = validGenders.includes(gender) ? gender : null;
     let query = 'UPDATE users SET email = ?, avatar = ?, theme = ?, language = ?, chat_disabled = ?, gender = ?';
     let params = [email || null, safeAvatar, theme || 'dark', language || 'auto', chatDisabled ? 1 : 0, safeGender];
+    // Смена пароля отзывает все ДРУГИЕ сессии пользователя; текущая сессия
+    // сохраняется (её версия обновится ниже), остальные получат 401
+    const passwordChanged = Boolean(newPassword);
     try {
         if (newPassword) {
             query += ', password = ?';
             params.push(await bcrypt.hash(newPassword, conf.bcryptRounds));
+            query += ', sess_ver = COALESCE(sess_ver, 0) + 1';
         }
     } catch (e) {
         return res.status(500).json({ error: i18n.t('server_error', lang) });
@@ -337,6 +348,10 @@ router.post('/profile', async (req, res) => {
             req.session.avatar = safeAvatar;
             req.session.theme = theme || 'dark';
             req.session.language = language || 'auto';
+            if (passwordChanged) {
+                // Текущая сессия «перескакивает» на новую версию — остаётся живой
+                req.session.sessVer = Number(req.session.sessVer || 0) + 1;
+            }
             try {
                 const ws = require('../websocket');
                 ws.invalidateChatState(req.session.userId);

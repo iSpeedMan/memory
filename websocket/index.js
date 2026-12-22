@@ -93,6 +93,23 @@ function initWebSocket(io) {
             return;
         }
 
+        // Отзыв сессий (users.sess_ver): подключение со сессией старой версии
+        // (пароль сброшен/сменён после логина) закрывается, как только
+        // завершится проверка. Хендлеры регистрируются сразу — окно между
+        // коннектом и проверкой длится миллисекунды и ограничено одним
+        // «хвостовым» жестом; соединение в любом случае закрывается.
+        db.get('SELECT sess_ver FROM users WHERE id = ?', [session.userId], (err, row) => {
+            if (err) {
+                // Сбой БД не рвём живые соединения — есть общий reconnect/store
+                logger.warn({ err, userId: session.userId }, 'Session version check failed');
+                return;
+            }
+            if (!row || Number(session.sessVer || 0) !== Number(row.sess_ver || 0)) {
+                logger.info({ userId: session.userId }, 'Revoked session socket disconnected');
+                socket.disconnect(true);
+            }
+        });
+
         socket.join('lobby');
         socket.join(`user_${session.userId}`);
         connectedSockets.set(socket.id, { userId: session.userId, lastPing: Date.now() });

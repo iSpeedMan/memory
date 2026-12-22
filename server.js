@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const conf = require('./conf');
 const db = require('./db');
 const redis = require('./services/redis');
+const migrator = require('./db/migrator');
 const { preparePersistentStorage } = require('./services/persistentStorage');
 const { startBackupScheduler } = require('./services/backupScheduler');
 const { createFirstAdmin } = require('./services/adminService');
@@ -12,7 +13,26 @@ const logger = require('./utils/logger');
 async function startServer() {
     await preparePersistentStorage();
     await redis.init(conf.redis.url);
+    // Политика Redis: REDIS_REQUIRED=true означает «сессии и rate-limit
+    // обязаны жить в Redis». Без доступного Redis не стартуем — тихий
+    // фолбэк в память процесса (сессии умирают при рестарте, лимиты
+    // работают на каждый процесс) недопустим. Флаг НЕ завязан на NODE_ENV,
+    // который на этом сервере сознательно не ставится.
+    if (conf.redis.required && !redis.isAvailable) {
+        logger.fatal('[Redis] REDIS_REQUIRED=true, but Redis is not available — refusing to start');
+        process.exit(1);
+    }
     await db.waitForReady();
+    // Миграции — обязательный этап старта: не открываем порт с базой, не
+    // дошедшей до актуальной версии (иначе часть API отвечает ошибками
+    // «нет такой колонки/таблицы»). Промис тот же, что db.js запланировал
+    // при require — здесь только дожидаемся его и гейтим запуск.
+    try {
+        await migrator.schedule(db);
+    } catch (err) {
+        logger.fatal({ err }, 'Migrations failed — refusing to start');
+        process.exit(1);
+    }
 
     const { app, sessionMiddleware } = require('./app');
 

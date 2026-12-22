@@ -7,6 +7,7 @@ const compression = require('compression');
 const conf = require('./conf');
 const db = require('./db');
 const redis = require('./services/redis');
+const migrator = require('./db/migrator');
 const { csrfMiddleware, getToken } = require('./middleware/csrf');
 const { apiLimiter } = require('./middleware/rateLimit');
 const { getLang } = require('./middleware/auth');
@@ -118,8 +119,16 @@ function createSessionStore() {
                 ttl: 86400
             });
         } catch (err) {
+            // В требовательном режиме молчаливый фолбэк недопустим — роняем
+            // старт (ошибка уйдёт в startServer().catch → process.exit(1)).
+            if (conf.redis.required) throw err;
             logger.warn({ err }, '[Redis] Session store setup failed, falling back to in-memory store');
         }
+    }
+    if (conf.redis.required) {
+        // Сюда попадаем, только если Redis включён политикой как обязательный,
+        // но недоступен — гейт в server.js такие запуски уже отсекает.
+        throw new Error('REDIS_REQUIRED=true, but Redis is not available — refusing in-memory session fallback');
     }
     // Фолбэк — встроенный MemoryStore express-session: сессии живут до
     // рестарта процесса. Нормально только для разработки; в бою Redis
@@ -142,6 +151,11 @@ const sessionMiddleware = session({
 });
 app.use(sessionMiddleware);
 
+// Отзыв сессий: сброс/смена пароля инкрементирует users.sess_ver,
+// сессии со старой версией уничтожаются с 401 (см. middleware/sessionRevocation).
+const { sessionRevocation } = require('./middleware/sessionRevocation');
+app.use('/api', sessionRevocation);
+
 app.use(csrfMiddleware);
 
 app.get('/health', (req, res) => {
@@ -156,10 +170,14 @@ app.get('/health', (req, res) => {
 });
 
 app.get('/ready', (req, res) => {
-    const ready = db.isReady === true;
+    // Ready = базовая схема на месте И версии миграций применены целиком:
+    // частично накатанная схема не должна считаться готовой к трафику.
+    const migrations = migrator.getStatus();
+    const ready = db.isReady === true && migrations.state === 'ok';
     res.status(ready ? 200 : 503).json({
         status: ready ? 'ready' : 'not_ready',
-        database: ready ? 'ready' : 'initializing',
+        database: db.isReady ? 'ready' : 'initializing',
+        migrations: migrations.state,
         redis: redis.isAvailable
             ? 'connected'
             : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')

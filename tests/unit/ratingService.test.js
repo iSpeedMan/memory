@@ -40,10 +40,6 @@ describe('ratingService.applyMatch', () => {
         await db.waitForReady();
     });
 
-    afterAll(async () => {
-        await db.end();
-    });
-
     test('победитель получает +, проигравший − (размещение K=40: ровно ±20)', async () => {
         const a = await createUser('elo_win_a');
         const b = await createUser('elo_lose_b');
@@ -142,4 +138,65 @@ describe('ratingService.applyMatch', () => {
         expect(up.new).toBeGreaterThan(1599);
         expect(up.leagueChanged).toMatchObject({ direction: 'up', to: { key: 'league_station_master' } });
     });
+});
+
+describe('applyMatch: конкурентные матчи (FOR UPDATE, этап 2.5)', () => {
+    test('параллельные матчи с общим игроком не затирают дельту друг друга', async () => {
+        const a = await createUser('elo_race_a');
+        const b = await createUser('elo_race_b');
+        const c = await createUser('elo_race_c');
+        // Игрок a одновременно завершает два матча: победа над b и поражение от c.
+        // Раньше оба матча читали rating=1500 вне транзакции, и последний
+        // записавший (абсолютное значение) затирал дельту первого: финал был
+        // ровно 1520 или 1480. С FOR UPDATE второй матч ждёт блокировку и
+        // считает от уже обновлённого рейтинга — итог строго внутри диапазона.
+        await Promise.all([
+            applyMatch(a, 5, b, 0),
+            applyMatch(c, 5, a, 0),
+        ]);
+
+        const rowA = await get('SELECT rating, rating_games FROM users WHERE id = ?', [a]);
+        expect(Number(rowA.rating_games)).toBe(2);
+        expect(Number(rowA.rating)).toBeGreaterThan(1480);
+        expect(Number(rowA.rating)).toBeLessThan(1520);
+
+        // Записанные дельты согласованы с финальным рейтингом
+        const hist = await new Promise((resolve, reject) => {
+            db.all('SELECT delta FROM rating_history WHERE user_id = ?', [a], (err, rows) => err ? reject(err) : resolve(rows || []));
+        });
+        expect(hist).toHaveLength(2);
+        const sum = hist.reduce((acc, r) => acc + Number(r.delta), 0);
+        expect(Number(rowA.rating)).toBe(1500 + sum);
+
+        // Соперники получили по одному матчу
+        const rowB = await get('SELECT rating_games FROM users WHERE id = ?', [b]);
+        const rowC = await get('SELECT rating_games FROM users WHERE id = ?', [c]);
+        expect(Number(rowB.rating_games)).toBe(1);
+        expect(Number(rowC.rating_games)).toBe(1);
+    });
+
+    test('параллельный абандон и матч с общим игроком тоже сериализуются', async () => {
+        const a = await createUser('elo_race2_a');
+        const b = await createUser('elo_race2_b');
+        await Promise.all([
+            applyMatch(a, 5, b, 0),
+            new Promise((resolve, reject) => {
+                ratingService.applyAbandonLoss(b, a, (err, res) => err ? reject(err) : resolve(res));
+            }),
+        ]);
+        const rowA = await get('SELECT rating, rating_games FROM users WHERE id = ?', [a]);
+        expect(Number(rowA.rating_games)).toBe(1); // a участвовал только в матче
+        const rowB = await get('SELECT rating, rating_games FROM users WHERE id = ?', [b]);
+        expect(Number(rowB.rating_games)).toBe(2); // матч + абандон
+        // Итог b: поражение в матче и поражение абандоном — строго ниже базы,
+        // но не «двойное затирание» (ровно -20 или -K абандона)
+        expect(Number(rowB.rating)).toBeLessThan(1500);
+        expect(Number(rowB.rating)).toBeGreaterThan(1440);
+    });
+});
+
+// Пул закрываем один раз на весь файл: afterAll внутри describe сработал бы
+// до тестов следующего describe и оставил бы их без соединений
+afterAll(async () => {
+    await db.end();
 });

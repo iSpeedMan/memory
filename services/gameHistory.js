@@ -1,7 +1,15 @@
 const db = require('../db');
 const logger = require('../utils/logger');
+const coinsService = require('./coinsService');
 
-function addGameResult({ player1Id, player2Id, player1Name, player2Name, player1Score, player2Score, category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize }, callback) {
+// data.rewards — необязательный массив наград [{ userId, amount, reason }],
+// начисляемых в той же транзакции, что и запись матча (этап 2.3): краш или
+// ошибка между INSERT и начислением больше не теряет награду, а реф
+// «game_<id матча>» в журнале coin_awards исключает повторное начисление.
+// callback(err, { gameId, coins }) — coins содержит фактические начисления.
+function addGameResult(data, callback) {
+    const { player1Id, player2Id, player1Name, player2Name, player1Score, player2Score,
+            category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize, rewards } = data;
     let winnerId = null;
     if (player1Score > player2Score) {
         winnerId = player1Id;
@@ -9,20 +17,35 @@ function addGameResult({ player1Id, player2Id, player1Name, player2Name, player1
         winnerId = player2Id;
     }
 
-    db.run(
-        `INSERT INTO game_history
-            (player1_id, player2_id, player1_name, player2_name,
-             player1_score, player2_score, winner_id, category, is_bot_game, bot_difficulty,
-             failed_flips, max_combo, grid_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [player1Id, player2Id || null, player1Name, player2Name,
-         player1Score, player2Score, winnerId, category, isBotGame ? 1 : 0, botDifficulty || null,
-         failedFlips || 0, maxCombo || 0, gridSize || 6],
-        (err) => {
-            if (err) logger.warn({ err }, 'gameHistory.addGameResult failed');
-            if (callback) callback(err || null);
+    // Начисления по возрастанию userId: тот же порядок блокировок строк users,
+    // что и в Elo (ratingService) — два параллельных финиша не мёртвлокуются
+    const sortedRewards = (rewards || []).slice().sort((x, y) => Number(x.userId) - Number(y.userId));
+
+    db.transaction(async (tx) => {
+        const res = await tx.run(
+            `INSERT INTO game_history
+                (player1_id, player2_id, player1_name, player2_name,
+                 player1_score, player2_score, winner_id, category, is_bot_game, bot_difficulty,
+                 failed_flips, max_combo, grid_size)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [player1Id, player2Id || null, player1Name, player2Name,
+             player1Score, player2Score, winnerId, category, isBotGame ? 1 : 0, botDifficulty || null,
+             failedFlips || 0, maxCombo || 0, gridSize || 6]
+        );
+        const gameId = res.lastID;
+        const coins = [];
+        for (const rw of sortedRewards) {
+            const award = await coinsService.awardInTx(tx, rw.userId, rw.amount, rw.reason, 'game_' + gameId);
+            if (award.awarded) {
+                coins.push({ userId: rw.userId, balance: award.balance, delta: rw.amount, reason: rw.reason || 'game' });
+            }
         }
-    );
+        return { gameId, coins };
+    }).then(({ gameId, coins }) => callback(null, { gameId, coins }))
+      .catch(err => {
+        logger.warn({ err }, 'gameHistory.addGameResult failed');
+        if (callback) callback(err);
+      });
 }
 
 function getUserHistory(userId, limit, callback) {

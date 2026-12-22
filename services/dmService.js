@@ -28,7 +28,10 @@ function getHistory(userId1, userId2, limit, callback, beforeId) {
     const n = (Number.isInteger(limit) && limit > 0) ? Math.min(limit, 100) : 50;
     // beforeId — курсор «загрузить ещё»: сообщения старее указанного id
     const params = [userId1, userId2, userId2, userId1];
-    let where = `WHERE (dm.sender_id = ? AND dm.receiver_id = ?) OR (dm.sender_id = ? AND dm.receiver_id = ?)`;
+    // OR обязательно в скобках: AND связывает крепче OR, и без скобок курсор
+    // «dm.id < beforeId» применялся бы только ко второй ветке — сообщения
+    // первого направления попадали в страницы повторно (дубли при листании).
+    let where = `WHERE ((dm.sender_id = ? AND dm.receiver_id = ?) OR (dm.sender_id = ? AND dm.receiver_id = ?))`;
     if (Number.isInteger(beforeId) && beforeId > 0) {
         where += ' AND dm.id < ?';
         params.push(beforeId);

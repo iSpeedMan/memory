@@ -2,8 +2,12 @@
 // Файлы migrations/NNN_имя.sql применяются при старте строго по порядку
 // номеров; факт применения и контрольная сумма журналируются в таблице
 // schema_migrations — повторный запуск сервера ничего не применяет заново.
-// Ошибка миграции НЕ роняет сервер: файл остаётся «ожидающим» и будет
-// повторён при следующем рестарте (в журнале он не отмечен).
+// Политика отказоустойчивости: ошибка миграции прерывает прогон (следующие
+// файлы не применяются), состояние видно через getStatus(). Гейт старта в
+// server.js при провале миграций завершает процесс: сервер не обслуживает
+// трафик со схемой, не дошедшей до актуальной версии. Повтор применённой
+// частично миграции безопасен ТОЛЬКО если каждый её стейтмент идемпотентен
+// (IF NOT EXISTS / guard) — это обязательное правило для новых миграций.
 'use strict';
 
 const fs = require('fs');
@@ -11,8 +15,37 @@ const path = require('path');
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 
-const MIGRATIONS_DIR = path.join(__dirname, '..', 'migrations');
+// Каталог миграций можно переопределить окружением — используется тестами
+// для проверки гейта на изолированном наборе файлов.
+const MIGRATIONS_DIR = process.env.MIGRATIONS_DIR
+    ? path.resolve(process.env.MIGRATIONS_DIR)
+    : path.join(__dirname, '..', 'migrations');
 const BASELINE_FILE = '001_baseline.sql';
+
+// Состояние последнего прогона — источник истины для гейта старта и /ready.
+// idle: schedule ещё не вызывался; running: идёт прогон;
+// ok: все доступные миграции применены; failed: прогон прерван ошибкой.
+const status = {
+    state: 'idle',
+    error: null,
+    appliedCount: 0,   // сколько файлов применено в последнем прогоне
+    finishedAt: null
+};
+
+function getStatus() {
+    return {
+        state: status.state,
+        error: status.error ? String(status.error.message || status.error) : null,
+        appliedCount: status.appliedCount,
+        finishedAt: status.finishedAt
+    };
+}
+
+function markFailed(err) {
+    status.state = 'failed';
+    status.error = err;
+    status.finishedAt = Date.now();
+}
 
 // Единственный активный прогон на процесс: db.js планирует миграции при
 // require, globalSetup/тесты могут дождаться его через schedule(db).
@@ -53,77 +86,90 @@ function splitStatements(sql) {
 }
 
 async function runMigrations(db) {
-    const files = listFiles();
-    if (!files.length) return;
+    status.state = 'running';
+    status.error = null;
+    status.appliedCount = 0;
+    status.finishedAt = null;
+    try {
+        const files = listFiles();
+        if (files.length) {
+            // Журнал применённых миграций
+            await query(db, `CREATE TABLE IF NOT EXISTS schema_migrations (
+                name VARCHAR(128) PRIMARY KEY,
+                checksum VARCHAR(40) NOT NULL,
+                applied_at BIGINT NOT NULL
+            )`);
+            const rows = await new Promise((resolve, reject) => {
+                db.all('SELECT name, checksum FROM schema_migrations', [], (err, r) => err ? reject(err) : resolve(r || []));
+            });
+            const applied = new Map(rows.map(r => [String(r.name), String(r.checksum)]));
 
-    // Журнал применённых миграций
-    await query(db, `CREATE TABLE IF NOT EXISTS schema_migrations (
-        name VARCHAR(128) PRIMARY KEY,
-        checksum VARCHAR(40) NOT NULL,
-        applied_at BIGINT NOT NULL
-    )`);
-    const rows = await new Promise((resolve, reject) => {
-        db.all('SELECT name, checksum FROM schema_migrations', [], (err, r) => err ? reject(err) : resolve(r || []));
-    });
-    const applied = new Map(rows.map(r => [String(r.name), String(r.checksum)]));
+            // Автобазис: журнал пуст, а схема уже существует (обновление установки,
+            // развёрнутой до введения миграций) — помечаем базовую миграцию применённой,
+            // чтобы не «применять» историческую схему заново.
+            if (applied.size === 0) {
+                const usersTable = await queryRow(
+                    db,
+                    'SELECT 1 AS ok FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                    ['users']
+                );
+                if (usersTable) {
+                    const baselinePath = path.join(MIGRATIONS_DIR, BASELINE_FILE);
+                    try {
+                        const content = fs.readFileSync(baselinePath, 'utf8');
+                        await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
+                            [BASELINE_FILE, checksum(content), Date.now()]);
+                        applied.set(BASELINE_FILE, checksum(content));
+                        logger.info('Migrations: baseline marked applied (existing database)');
+                    } catch (err) {
+                        logger.warn({ err }, 'Migrations: baseline mark failed');
+                    }
+                }
+            }
 
-    // Автобазис: журнал пуст, а схема уже существует (обновление установки,
-    // развёрнутой до введения миграций) — помечаем базовую миграцию применённой,
-    // чтобы не «применять» историческую схему заново.
-    if (applied.size === 0) {
-        const usersTable = await queryRow(
-            db,
-            'SELECT 1 AS ok FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
-            ['users']
-        );
-        if (usersTable) {
-            const baselinePath = path.join(MIGRATIONS_DIR, BASELINE_FILE);
-            try {
-                const content = fs.readFileSync(baselinePath, 'utf8');
-                await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
-                    [BASELINE_FILE, checksum(content), Date.now()]);
-                applied.set(BASELINE_FILE, checksum(content));
-                logger.info('Migrations: baseline marked applied (existing database)');
-            } catch (err) {
-                logger.warn({ err }, 'Migrations: baseline mark failed');
+            for (const file of files) {
+                let content;
+                try {
+                    content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
+                } catch (err) {
+                    logger.error({ err, file }, 'Migration file unreadable — stopping migrations');
+                    throw err;
+                }
+                const sum = checksum(content);
+                if (applied.has(file)) {
+                    // Применённые файлы не должны редактироваться — предупреждаем о расхождении
+                    if (applied.get(file) !== sum) {
+                        logger.warn({ file }, 'Applied migration file changed on disk (checksum mismatch)');
+                    }
+                    continue;
+                }
+                const statements = splitStatements(content);
+                const startedAt = Date.now();
+                try {
+                    for (const stmt of statements) await query(db, stmt);
+                    await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
+                        [file, sum, Date.now()]);
+                    status.appliedCount++;
+                    logger.info({ file, statements: statements.length, ms: Date.now() - startedAt }, 'Migration applied');
+                } catch (err) {
+                    logger.error({ err, file }, 'Migration failed — startup gate will not pass until fixed');
+                    throw err;
+                }
             }
         }
-    }
-
-    for (const file of files) {
-        let content;
-        try {
-            content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
-        } catch (err) {
-            logger.error({ err, file }, 'Migration file unreadable — skipping remaining migrations');
-            return;
-        }
-        const sum = checksum(content);
-        if (applied.has(file)) {
-            // Применённые файлы не должны редактироваться — предупреждаем о расхождении
-            if (applied.get(file) !== sum) {
-                logger.warn({ file }, 'Applied migration file changed on disk (checksum mismatch)');
-            }
-            continue;
-        }
-        const statements = splitStatements(content);
-        const startedAt = Date.now();
-        try {
-            for (const stmt of statements) await query(db, stmt);
-            await query(db, 'INSERT INTO schema_migrations (name, checksum, applied_at) VALUES (?, ?, ?)',
-                [file, sum, Date.now()]);
-            logger.info({ file, statements: statements.length, ms: Date.now() - startedAt }, 'Migration applied');
-        } catch (err) {
-            logger.error({ err, file }, 'Migration failed — will retry on next start');
-            return;
-        }
+        status.state = 'ok';
+        status.finishedAt = Date.now();
+    } catch (err) {
+        markFailed(err);
+        throw err;
     }
 }
 
 // Планируем применение после готовности базовой схемы (на свежей базе
 // CREATE TABLE из db.js уже в очереди пула — выполнятся раньше наших запросов).
-// Возвращает общий промис прогона: globalSetup может его дождаться и упасть,
-// если миграции сломаны; продовый вызов в db.js ошибку только логирует.
+// Возвращает общий промис прогона: гейт старта в server.js дожидается его и
+// завершает процесс при ошибке; globalSetup тестов падает на сломанных
+// миграциях до выполнения самих тестов.
 function schedule(db) {
     if (!pendingRun) {
         pendingRun = db.waitForReady({ timeoutMs: 60000 }).then(() => runMigrations(db));
@@ -132,4 +178,4 @@ function schedule(db) {
     return pendingRun;
 }
 
-module.exports = { schedule, runMigrations };
+module.exports = { schedule, runMigrations, getStatus };

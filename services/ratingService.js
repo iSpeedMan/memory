@@ -68,95 +68,104 @@ function applyMatch(p1Id, p1Score, p2Id, p2Score, callback) {
             COALESCE(rating_win_streak, 0) AS wstreak,
             COALESCE(rating_loss_streak, 0) AS lstreak,
             COALESCE(peak_rating, ${BASE_RATING}) AS peak
-         FROM users WHERE id IN (?, ?)`;
-    db.all(sel, [p1Id, p2Id], (err, rows) => {
-        if (err) return callback(err, null);
+         FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE`;
+    // Чтение и запись — в одной транзакции (этап 2.5): FOR UPDATE блокирует
+    // строки участников до коммита, параллельный матч с тем же игроком ждёт
+    // и считает дельту от УЖЕ обновлённого рейтинга. Раньше оба матча читали
+    // старое значение вне транзакции, и последний записавший затирал дельту
+    // первого (потерянное обновление). ORDER BY id фиксирует порядок
+    // блокировки — два параллельных матча не могут мёртвлоковаться.
+    db.transaction(async (tx) => {
+        const rows = await tx.all(sel, [p1Id, p2Id]);
         const byId = {};
         (rows || []).forEach(r => { byId[String(r.id)] = r; });
         const P1 = byId[String(p1Id)], P2 = byId[String(p2Id)];
-        if (!P1 || !P2) return callback(null, null);
+        if (!P1 || !P2) return null;
         // Админ-аккаунт вне конкурса: матч с ним не меняет рейтинг никому
         if (Number(P1.is_admin) === 1 || Number(P2.is_admin) === 1) {
-            return callback(null, { skipped: true });
+            return { skipped: true };
         }
 
-        // Анти-фарм: эта же пара уже играла рейтинговый матч за последние 3 часа
-        const cutoff = Date.now() - FARM_WINDOW_MS;
-        db.get(
-            'SELECT id FROM rating_history WHERE created_at > ? AND ((user_id = ? AND opponent_id = ?) OR (user_id = ? AND opponent_id = ?)) LIMIT 1',
-            [cutoff, P1.id, P2.id, P2.id, P1.id],
-            (e2, farmRow) => {
-                if (e2) logger.warn({ err: e2 }, 'rating farm-check failed');
-                const farmApplied = !e2 && !!farmRow;
-                const players = [
-                    { row: P1, score: p1Score, oppScore: p2Score, opp: P2 },
-                    { row: P2, score: p2Score, oppScore: p1Score, opp: P1 },
-                ];
-                db.transaction(async (tx) => {
-                    const out = {};
-                    const now = Date.now();
-                    for (const pl of players) {
-                        // Счёт соперника берём из явно переданного oppScore:
-                        // pl.opp — строка users из БД, поля score у неё нет
-                        // (раньше сравнение с undefined делало проигравшими ОБОИХ)
-                        const s = pl.score > pl.oppScore ? 1 : (pl.score === pl.oppScore ? 0.5 : 0);
-                        const win = s === 1, loss = s === 0;
-                        // Серия учитывается ПОСЛЕ текущего матча: победа при
-                        // серии 2 даёт ×1.1, при серии 3 — ×1.2, с 4-й — кап ×1.25
-                        const newW = win ? pl.row.wstreak + 1 : 0;
-                        const newL = loss ? pl.row.lstreak + 1 : 0;
-                        const streakLen = win ? newW : (loss ? newL : 0);
-                        const mult = (win || loss) ? _streakMult(streakLen) : 1;
-                        const K = _kFactor(pl.row.rating_games);
-                        const exp = _expected(pl.row.rating, pl.opp.rating);
-                        let delta = Math.round(K * mult * (farmApplied ? FARM_MULT : 1) * (s - exp));
-                        // Победа/поражение не должны исчезать из-за округления
-                        if (delta === 0 && win) delta = 1;
-                        if (delta === 0 && loss) delta = -1;
-                        const newRating = Math.max(MIN_RATING, pl.row.rating + delta);
-                        const realDelta = newRating - pl.row.rating;
-                        // Пик обновляем готовым значением: скалярная MAX(a,b) в SQL —
-                        // диалект SQLite, MariaDB принимает только агрегатную MAX,
-                        // из-за чего весь UPDATE (и транзакция) падал с ошибкой синтаксиса
-                        const newPeak = Math.max(pl.row.peak, newRating);
-                        await tx.run(
-                            `UPDATE users SET rating = ?, rating_games = rating_games + 1,
-                                rating_win_streak = ?, rating_loss_streak = ?,
-                                peak_rating = ?
-                             WHERE id = ?`,
-                            [newRating, newW, newL, newPeak, pl.row.id]
-                        );
-                        await tx.run(
-                            'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                            [pl.row.id, pl.opp.id, realDelta, newRating, RESULT_LABEL[s], now]
-                        );
-                        const lg = getLeague(newRating);
-                        const outRow = {
-                            old: pl.row.rating,
-                            new: newRating,
-                            delta: realDelta,
-                            winStreak: newW,
-                            leagueKey: lg.key,
-                            leagueEmoji: lg.emoji,
-                        };
-                        // Пересечение границы лиг — клиент покажет поздравление/понижение
-                        const oldLg = getLeague(pl.row.rating);
-                        if (oldLg.key !== lg.key) {
-                            outRow.leagueChanged = {
-                                direction: newRating > pl.row.rating ? 'up' : 'down',
-                                from: { key: oldLg.key, emoji: oldLg.emoji },
-                                to: { key: lg.key, emoji: lg.emoji },
-                            };
-                        }
-                        out[String(pl.row.id)] = outRow;
-                    }
-                    return { farmApplied, players: out };
-                }).then(res => callback(null, res)).catch(e3 => {
-                    logger.warn({ err: e3 }, 'rating applyMatch failed');
-                    callback(e3, null);
-                });
+        // Анти-фарм: эта же пара уже играла рейтинговый матч за последние 3 часа.
+        // Проверка внутри транзакции — история согласована с блокированными
+        // рейтингами. Сбой проверки (как и раньше) не срывает матч: просто без
+        // фарм-множителя.
+        let farmApplied = false;
+        try {
+            const cutoff = Date.now() - FARM_WINDOW_MS;
+            const farmRow = await tx.get(
+                'SELECT id FROM rating_history WHERE created_at > ? AND ((user_id = ? AND opponent_id = ?) OR (user_id = ? AND opponent_id = ?)) LIMIT 1',
+                [cutoff, P1.id, P2.id, P2.id, P1.id]
+            );
+            farmApplied = !!farmRow;
+        } catch (e2) {
+            logger.warn({ err: e2 }, 'rating farm-check failed');
+        }
+        const players = [
+            { row: P1, score: p1Score, oppScore: p2Score, opp: P2 },
+            { row: P2, score: p2Score, oppScore: p1Score, opp: P1 },
+        ];
+        const out = {};
+        const now = Date.now();
+        for (const pl of players) {
+            // Счёт соперника берём из явно переданного oppScore:
+            // pl.opp — строка users из БД, поля score у неё нет
+            // (раньше сравнение с undefined делало проигравшими ОБОИХ)
+            const s = pl.score > pl.oppScore ? 1 : (pl.score === pl.oppScore ? 0.5 : 0);
+            const win = s === 1, loss = s === 0;
+            // Серия учитывается ПОСЛЕ текущего матча: победа при
+            // серии 2 даёт ×1.1, при серии 3 — ×1.2, с 4-й — кап ×1.25
+            const newW = win ? pl.row.wstreak + 1 : 0;
+            const newL = loss ? pl.row.lstreak + 1 : 0;
+            const streakLen = win ? newW : (loss ? newL : 0);
+            const mult = (win || loss) ? _streakMult(streakLen) : 1;
+            const K = _kFactor(pl.row.rating_games);
+            const exp = _expected(pl.row.rating, pl.opp.rating);
+            let delta = Math.round(K * mult * (farmApplied ? FARM_MULT : 1) * (s - exp));
+            // Победа/поражение не должны исчезать из-за округления
+            if (delta === 0 && win) delta = 1;
+            if (delta === 0 && loss) delta = -1;
+            const newRating = Math.max(MIN_RATING, pl.row.rating + delta);
+            const realDelta = newRating - pl.row.rating;
+            // Пик обновляем готовым значением: скалярная MAX(a,b) в SQL —
+            // диалект SQLite, MariaDB принимает только агрегатную MAX,
+            // из-за чего весь UPDATE (и транзакция) падал с ошибкой синтаксиса
+            const newPeak = Math.max(pl.row.peak, newRating);
+            await tx.run(
+                `UPDATE users SET rating = ?, rating_games = rating_games + 1,
+                    rating_win_streak = ?, rating_loss_streak = ?,
+                    peak_rating = ?
+                 WHERE id = ?`,
+                [newRating, newW, newL, newPeak, pl.row.id]
+            );
+            await tx.run(
+                'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                [pl.row.id, pl.opp.id, realDelta, newRating, RESULT_LABEL[s], now]
+            );
+            const lg = getLeague(newRating);
+            const outRow = {
+                old: pl.row.rating,
+                new: newRating,
+                delta: realDelta,
+                winStreak: newW,
+                leagueKey: lg.key,
+                leagueEmoji: lg.emoji,
+            };
+            // Пересечение границы лиг — клиент покажет поздравление/понижение
+            const oldLg = getLeague(pl.row.rating);
+            if (oldLg.key !== lg.key) {
+                outRow.leagueChanged = {
+                    direction: newRating > pl.row.rating ? 'up' : 'down',
+                    from: { key: oldLg.key, emoji: oldLg.emoji },
+                    to: { key: lg.key, emoji: lg.emoji },
+                };
             }
-        );
+            out[String(pl.row.id)] = outRow;
+        }
+        return { farmApplied, players: out };
+    }).then(res => callback(null, res)).catch(e3 => {
+        logger.warn({ err: e3 }, 'rating applyMatch failed');
+        callback(e3, null);
     });
 }
 
@@ -168,48 +177,49 @@ function applyAbandonLoss(leaverId, opponentId, callback) {
             COALESCE(rating, ${BASE_RATING}) AS rating,
             COALESCE(rating_games, 0) AS rating_games,
             COALESCE(rating_loss_streak, 0) AS lstreak
-         FROM users WHERE id IN (?, ?)`;
-    db.all(sel, [leaverId, opponentId || leaverId], (err, rows) => {
-        if (err) return callback(err, null);
+         FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE`;
+    // Та же схема, что и applyMatch (этап 2.5): чтение под FOR UPDATE внутри
+    // транзакции, порядок блокировки по возрастанию id — параллельный матч
+    // или абандон с тем же участником видит обновлённый рейтинг
+    db.transaction(async (tx) => {
+        const rows = await tx.all(sel, [leaverId, opponentId || leaverId]);
         const byId = {};
         (rows || []).forEach(r => { byId[String(r.id)] = r; });
         const L = byId[String(leaverId)];
         const O = opponentId ? byId[String(opponentId)] : null;
         if (!L || Number(L.is_admin) === 1 || (O && Number(O.is_admin) === 1)) {
-            return callback(null, { skipped: true });
+            return { skipped: true };
         }
         const K = _kFactor(L.rating_games);
         const exp = O ? _expected(L.rating, O.rating) : 0.5;
         const newL = L.lstreak + 1;
         const delta = -Math.max(1, Math.round(K * _streakMult(newL) * exp));
         const newRating = Math.max(MIN_RATING, L.rating + delta);
-        db.transaction(async (tx) => {
-            await tx.run(
-                'UPDATE users SET rating = ?, rating_games = rating_games + 1, rating_win_streak = 0, rating_loss_streak = ? WHERE id = ?',
-                [newRating, newL, L.id]
-            );
-            await tx.run(
-                'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-                [L.id, O ? O.id : null, newRating - L.rating, newRating, 'abandon', Date.now()]
-            );
-            return {
-                old: L.rating, new: newRating, delta: newRating - L.rating,
-                // Лига могла смениться вниз — клиент покажет тост
-                leagueChanged: (() => {
-                    const oldLg = getLeague(L.rating);
-                    const newLg = getLeague(newRating);
-                    if (oldLg.key === newLg.key) return null;
-                    return {
-                        direction: 'down',
-                        from: { key: oldLg.key, emoji: oldLg.emoji },
-                        to: { key: newLg.key, emoji: newLg.emoji },
-                    };
-                })(),
-            };
-        }).then(res => callback(null, res)).catch(e2 => {
-            logger.warn({ err: e2 }, 'rating applyAbandonLoss failed');
-            callback(e2, null);
-        });
+        await tx.run(
+            'UPDATE users SET rating = ?, rating_games = rating_games + 1, rating_win_streak = 0, rating_loss_streak = ? WHERE id = ?',
+            [newRating, newL, L.id]
+        );
+        await tx.run(
+            'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [L.id, O ? O.id : null, newRating - L.rating, newRating, 'abandon', Date.now()]
+        );
+        return {
+            old: L.rating, new: newRating, delta: newRating - L.rating,
+            // Лига могла смениться вниз — клиент покажет тост
+            leagueChanged: (() => {
+                const oldLg = getLeague(L.rating);
+                const newLg = getLeague(newRating);
+                if (oldLg.key === newLg.key) return null;
+                return {
+                    direction: 'down',
+                    from: { key: oldLg.key, emoji: oldLg.emoji },
+                    to: { key: newLg.key, emoji: newLg.emoji },
+                };
+            })(),
+        };
+    }).then(res => callback(null, res)).catch(e2 => {
+        logger.warn({ err: e2 }, 'rating applyAbandonLoss failed');
+        callback(e2, null);
     });
 }
 

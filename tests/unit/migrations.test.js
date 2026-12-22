@@ -43,7 +43,8 @@ describe('миграции схемы', () => {
         expect(names).toEqual(expect.arrayContaining([
             '001_baseline.sql',
             '002_cleanup_orphan_rows.sql',
-            '003_add_foreign_keys.sql'
+            '003_add_foreign_keys.sql',
+            '004_coin_awards.sql'
         ]));
     });
 
@@ -82,5 +83,22 @@ describe('миграции схемы', () => {
         expect(await get('SELECT COUNT(*) AS c FROM direct_messages WHERE sender_id = ? OR receiver_id = ?', [uid, uid])).toEqual({ c: 0 });
         // Соперник жив — каскад шёл только от удалённого пользователя
         expect(await get('SELECT COUNT(*) AS c FROM users WHERE id = ?', [friend])).toEqual({ c: 1 });
+    });
+
+    test('coin_awards: UNIQUE(user_id, ref) отклоняет повторный реф', async () => {
+        const uid = await createUser('fk_uq_coins');
+        const ref = `uq_${++seq}_${Date.now()}`;
+        await run('INSERT INTO coin_awards (user_id, ref, amount, created_at) VALUES (?, ?, 10, ?)', [uid, ref, Date.now()]);
+        await expect(run(
+            'INSERT INTO coin_awards (user_id, ref, amount, created_at) VALUES (?, ?, 10, ?)', [uid, ref, Date.now()]
+        )).rejects.toThrow();
+    });
+
+    test('coin_awards: удаление пользователя каскадно чистит журнал', async () => {
+        const uid = await createUser('fk_coins_awards');
+        await run('INSERT INTO coin_awards (user_id, ref, amount, reason, created_at) VALUES (?, ?, 30, ?, ?)',
+            [uid, `cascade_${++seq}`, 'win', Date.now()]);
+        await run('DELETE FROM users WHERE id = ?', [uid]);
+        expect(await get('SELECT COUNT(*) AS c FROM coin_awards WHERE user_id = ?', [uid])).toEqual({ c: 0 });
     });
 });

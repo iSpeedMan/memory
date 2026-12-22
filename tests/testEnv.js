@@ -17,6 +17,9 @@ function applyTestEnv() {
     // Redis и слушающий порт в тестах не нужны; маленький пул — чтобы
     // пулы прошлых тестовых файлов не исчерпали max_connections MySQL.
     process.env.REDIS_URL = '';
+    // Боевой .env может требовать Redis (REDIS_REQUIRED=true) — в тестах
+    // политика Redis не проверяется, принудительно «опционально».
+    process.env.REDIS_REQUIRED = '';
     process.env.PORT = '0';
     process.env.MYSQL_CONNECTION_LIMIT = '2';
     process.env.SESSION_SECRET =

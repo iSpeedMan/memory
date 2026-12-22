@@ -43,6 +43,39 @@ function handleUseHint(io, socket) {
         if (!room.hintsState[userId]) room.hintsState[userId] = { count: 0, extraTurn: false };
         const hs = room.hintsState[userId];
         if (hs.count >= cfg.hint_limit) { socket.emit('hintError', { reason: 'limit_reached' }); return; }
+
+        // Подсказка готовится ДО списания монет: отказ «нет применимых карт»
+        // не должен стоить денег (раньше spendCoins шёл первым, и при
+        // no_cards монеты оставались списанными). Счётчик подсказок тоже
+        // не тратится на неисполнимую попытку.
+        let hintPayload = null;
+        if (hintType === 'reveal_one') {
+            const unmatched = [];
+            room.deck.forEach((val, idx) => {
+                if (!room.matchedPairs.includes(val) && !room.openedCards.includes(idx)) {
+                    unmatched.push({ index: idx, value: val });
+                }
+            });
+            if (!unmatched.length) { socket.emit('hintError', { reason: 'no_cards' }); return; }
+            const pick = unmatched[Math.floor(Math.random() * unmatched.length)];
+            hintPayload = { type: 'reveal_one', cards: [pick] };
+
+        } else if (hintType === 'reveal_pair') {
+            const unmatchedVals = [...new Set(
+                room.deck.filter((val, idx) => !room.matchedPairs.includes(val) && !room.openedCards.includes(idx))
+            )];
+            if (!unmatchedVals.length) { socket.emit('hintError', { reason: 'no_cards' }); return; }
+            const targetVal = unmatchedVals[Math.floor(Math.random() * unmatchedVals.length)];
+            const indices = [];
+            room.deck.forEach((val, idx) => {
+                if (val === targetVal && !room.openedCards.includes(idx)) indices.push(idx);
+            });
+            hintPayload = { type: 'reveal_pair', cards: indices.map(i => ({ index: i, value: targetVal })) };
+
+        } else { // extra_turn: карты не нужны, применим всегда
+            hintPayload = { type: 'extra_turn', cards: [] };
+        }
+
         hs.count++;
 
         coinsService.spendCoins(userId, cost, (err, result) => {
@@ -53,33 +86,8 @@ function handleUseHint(io, socket) {
             }
             socket.emit('coinsUpdate', { coins: result.newBalance, delta: -cost, reason: 'hint_' + hintType });
 
-            if (hintType === 'reveal_one') {
-                const unmatched = [];
-                room.deck.forEach((val, idx) => {
-                    if (!room.matchedPairs.includes(val) && !room.openedCards.includes(idx)) {
-                        unmatched.push({ index: idx, value: val });
-                    }
-                });
-                if (!unmatched.length) { socket.emit('hintError', { reason: 'no_cards' }); return; }
-                const pick = unmatched[Math.floor(Math.random() * unmatched.length)];
-                socket.emit('hintReveal', { type: 'reveal_one', cards: [pick] });
-
-            } else if (hintType === 'reveal_pair') {
-                const unmatchedVals = [...new Set(
-                    room.deck.filter((val, idx) => !room.matchedPairs.includes(val) && !room.openedCards.includes(idx))
-                )];
-                if (!unmatchedVals.length) { socket.emit('hintError', { reason: 'no_cards' }); return; }
-                const targetVal = unmatchedVals[Math.floor(Math.random() * unmatchedVals.length)];
-                const indices = [];
-                room.deck.forEach((val, idx) => {
-                    if (val === targetVal && !room.openedCards.includes(idx)) indices.push(idx);
-                });
-                socket.emit('hintReveal', { type: 'reveal_pair', cards: indices.map(i => ({ index: i, value: targetVal })) });
-
-            } else if (hintType === 'extra_turn') {
-                hs.extraTurn = true;
-                socket.emit('hintReveal', { type: 'extra_turn', cards: [] });
-            }
+            if (hintType === 'extra_turn') hs.extraTurn = true;
+            socket.emit('hintReveal', hintPayload);
         });
     });
 }

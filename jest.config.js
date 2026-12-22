@@ -16,11 +16,23 @@ module.exports = {
         'services/gameLogic.js',
         'services/roomManager.js',
         'services/leaderboardService.js',
+        'services/shopService.js',
+        'services/coinsService.js',
+        'services/ratingService.js',
         'middleware/rateLimit.js',
-        'middleware/csrf.js'
+        'middleware/csrf.js',
+        'middleware/auth.js'
     ],
     coverageThreshold: {
-        global: { branches: 30, functions: 30, lines: 30, statements: 30 }
+        global: {
+            // Порог 40 (этап 2.6). Запас по statements/lines большой (50.9/54.7),
+            // branches — самый тонкий показатель (40.4), поэтому для него буфер 35:
+            // одиночная непокрытая ветка не должна ронять весь деплой.
+            statements: 40,
+            branches: 35,
+            functions: 40,
+            lines: 40
+        }
     },
     testTimeout: 10000,
     clearMocks: true

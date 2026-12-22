@@ -10,16 +10,43 @@ function getCoins(userId, cb) {
     });
 }
 
+// Начисление внутри ЧУЖОЙ транзакции (используется addGameResult, этап 2.3).
+// При переданном ref начисление фиксируется в журнале coin_awards:
+// UNIQUE(user_id, ref) + INSERT IGNORE дают «не более одного раза» — повтор
+// того же события (retry, повторная проводка) баланс не меняет. Неизвестный
+// пользователь (FK-ошибка, приглушённая INSERT IGNORE) тоже даёт changes=0.
+// Возвращает { awarded, balance }: awarded=false — начисления не было.
+async function awardInTx(tx, userId, amount, reason, ref) {
+    if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) {
+        return { awarded: false, balance: 0 };
+    }
+    if (ref) {
+        const ins = await tx.run(
+            'INSERT IGNORE INTO coin_awards (user_id, ref, amount, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+            [userId, String(ref).slice(0, 64), amount, String(reason || 'game').slice(0, 32), Date.now()]
+        );
+        if (!ins.changes) {
+            // Реф уже использован (или пользователь не существует) — не начисляем
+            const cur = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
+            return { awarded: false, balance: cur ? (cur.coins || 0) : 0 };
+        }
+    }
+    await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, userId]);
+    const row = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
+    return { awarded: true, balance: row ? (row.coins || 0) : 0 };
+}
+
 // Начисление атомарно: UPDATE и чтение нового баланса выполняются в одной
 // транзакции, поэтому параллельные начисления не теряются и в событии
-// coinsUpdate уходит актуальный баланс.
-function awardCoins(userId, amount, io, reason) {
+// coinsUpdate уходит актуальный баланс. Необязательный ref включает
+// идемпотентность через журнал coin_awards (см. awardInTx).
+function awardCoins(userId, amount, io, reason, ref) {
     if (!userId || userId === 'bot_cpu' || !Number.isFinite(amount) || amount <= 0) return;
-    db.transaction(async (tx) => {
-        await tx.run('UPDATE users SET coins = COALESCE(coins, 0) + ? WHERE id = ?', [amount, userId]);
-        const row = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
-        return row ? (row.coins || 0) : 0;
-    }).then(balance => {
+    return db.transaction(async (tx) => awardInTx(tx, userId, amount, reason, ref)).then(({ awarded, balance }) => {
+        if (!awarded) {
+            logger.info({ userId, amount, reason, ref }, 'coin award skipped — ref already used');
+            return;
+        }
         if (io) io.to('user_' + userId).emit('coinsUpdate', { coins: balance, delta: amount, reason: reason || 'game' });
     }).catch(err => {
         logger.warn({ err, userId, amount, reason }, 'awardCoins failed');
@@ -97,4 +124,4 @@ function checkAndAwardDailyBonus(userId, io, cb) {
     }).catch(() => cb && cb(false));
 }
 
-module.exports = { getCoins, awardCoins, spendCoins, giftCoins, checkAndAwardDailyBonus };
+module.exports = { getCoins, awardCoins, awardInTx, spendCoins, giftCoins, checkAndAwardDailyBonus };

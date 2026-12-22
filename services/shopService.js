@@ -1,5 +1,6 @@
 'use strict';
 const db = require('../db');
+const logger = require('../utils/logger');
 
 const CATEGORY_COLUMNS = {
     card_skin:    'active_card_skin',
@@ -210,6 +211,17 @@ function getMatchColorHex(userId, callback) {
 
 function buyItem(userId, itemKey, callback) {
     db.transaction(async (tx) => {
+        // Точка сериализации: X-блокировка строки пользователя ПЕРВЫМ
+        // стейтментом транзакции. Параллельные покупки одного пользователя
+        // выстраиваются в очередь, а снапшот REPEATABLE READ у ожидующего
+        // создаётся уже ПОСЛЕ чужого коммита (read view строится первым
+        // консистентным чтением, а FOR UPDATE — текущее чтение) — поэтому
+        // его проверка инвентаря видит свежекупленный предмет. Это убирает
+        // и двойное списание, и ошибки InnoDB у INSERT IGNORE на одной
+        // строке (ER_CHECKREAD 1020 / deadlock 1213).
+        const user = await tx.get('SELECT coins FROM users WHERE id = ? FOR UPDATE', [userId]);
+        if (!user) return { ok: false, error: 'user_not_found' };
+
         const item = await tx.get('SELECT * FROM shop_items WHERE item_key = ? AND is_active = 1', [itemKey]);
         if (!item) return { ok: false, error: 'item_not_found' };
         if (item.price_mc === 0) return { ok: false, error: 'item_free' };
@@ -217,29 +229,43 @@ function buyItem(userId, itemKey, callback) {
         const existing = await tx.get('SELECT 1 FROM user_inventory WHERE user_id = ? AND item_key = ?', [userId, itemKey]);
         if (existing) return { ok: false, error: 'already_owned' };
 
-        const user = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
-        if (!user) return { ok: false, error: 'user_not_found' };
+        // Гонки на слот предмета после блокировки строки нет, но уникальный
+        // ключ остаётся страховкой: IGNORE даёт changes=0 -> дружелюбное
+        // already_owned вместо db_error.
+        const insertSql = 'INSERT IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)';
+        const inserted = await tx.run(insertSql, [userId, itemKey]);
+        if (!inserted || inserted.changes !== 1) return { ok: false, error: 'already_owned' };
+
+        // Списание идёт ПОСЛЕ вставки: монеты тратим только когда слот
+        // предмета гарантированно наш. Баланс прочитан под блокировкой.
         if ((user.coins || 0) < item.price_mc) {
-            return { ok: false, error: 'not_enough_coins', current: user.coins || 0, price: item.price_mc };
+            // Отказ ПОСЛЕ частичной записи (INSERT) — через TxRejected:
+            // обычный return закоммитил бы вставку без списания.
+            throw new db.TxRejected({
+                ok: false, error: 'not_enough_coins',
+                current: user.coins || 0, price: item.price_mc
+            });
         }
 
         const update = await tx.run(
             'UPDATE users SET coins = COALESCE(coins, 0) - ? WHERE id = ? AND COALESCE(coins, 0) >= ?',
             [item.price_mc, userId, item.price_mc]
         );
-        if (update.changes !== 1) return { ok: false, error: 'not_enough_coins' };
+        if (update.changes !== 1) {
+            // Страховочный барьер списания (строка заблокирована нами,
+            // сработать не должен, но без отката баланс мог бы уйти в минус)
+            throw new db.TxRejected({ ok: false, error: 'not_enough_coins' });
+        }
 
-        // Гонка двух параллельных покупок: оба соединения проходят проверку
-        // «нет в инвентаре» (REPEATABLE READ не видит чужую незафиксированную
-        // строку), поэтому уникальный ключ ловит второй INSERT. IGNORE даёт
-        // changes=0 -> дружелюбное already_owned вместо db_error.
-        const insertSql = 'INSERT IGNORE INTO user_inventory (user_id, item_key) VALUES (?, ?)';
-        const inserted = await tx.run(insertSql, [userId, itemKey]);
-        if (!inserted || inserted.changes !== 1) return { ok: false, error: 'already_owned' };
         const updated = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
         return { ok: true, newBalance: updated?.coins || 0, item: { ...item, preview_data: sanitizePreviewData(item.category, item.preview_data) } };
     }).then(result => callback(null, result))
-      .catch(() => callback(null, { ok: false, error: 'db_error' }));
+      .catch(err => {
+        // Ошибка транзакции больше не глотается молча: без этого лога гонки
+        // и SQL-проблемы магазина выглядели для клиента как безликий db_error.
+        logger.warn({ err, userId, itemKey }, 'buyItem transaction failed');
+        callback(null, { ok: false, error: 'db_error' });
+      });
 }
 
 function equipItem(userId, itemKey, callback) {

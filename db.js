@@ -19,6 +19,20 @@ function callbackToPromise(method, context, sql, params) {
     });
 }
 
+// Бизнес-отказ внутри db.transaction: work бросает TxRejected(payload) —
+// транзакция гарантированно откатывается, а промис РЕШАЕТСЯ этим payload.
+// Обычный return после частичных записей транзакцию НЕ откатывает (COMMIT
+// выполняется при любом обычном возврате из work), поэтому ветки
+// «не хватило монет» и подобные, идущие ПОСЛЕ записи, обязаны использовать
+// TxRejected — иначе частичные записи зафиксируются.
+class TxRejected extends Error {
+    constructor(payload) {
+        super('transaction rejected — rolled back');
+        this.name = 'TxRejected';
+        this.payload = payload;
+    }
+}
+
 {
     const mysql = require('mysql2');
     const pool = mysql.createPool({ ...conf.mysql, waitForConnections: true,
@@ -49,10 +63,33 @@ function callbackToPromise(method, context, sql, params) {
         pool.query(sql, params, function(err, results) { callback(err, results); });
     };
     dbWrapper.close = function(callback) { pool.end(err => { if (callback) callback(err); }); };
-    dbWrapper.end = function() {
-        return new Promise((resolve, reject) => { pool.end(err => err ? reject(err) : resolve()); });
-    };
     // Бэкапы MySQL делает mysqldump (см. /usr/local/bin/memory-backup.sh)
+    // Диагностика пула под POOL_DEBUG=1: состав соединений и их флаги перед
+    // закрытием (разбирались редкие сбои pool.end в тестах).
+    dbWrapper.end = function() {
+        return new Promise((resolve, reject) => {
+            if (process.env.POOL_DEBUG) {
+                try {
+                    const conns = [];
+                    for (let i = 0; i < pool._allConnections.length; i++) {
+                        const c = pool._allConnections.get(i);
+                        conns.push({
+                            closed: !!c._closed,
+                            closing: !!c._closing,
+                            streamClosed: !!(c.stream && c.stream.destroyed),
+                            endedCmd: c.addCommand === c._addCommandClosedState
+                        });
+                    }
+                    console.log('POOL_DEBUG end: all=', pool._allConnections.length,
+                        'free=', pool._freeConnections.length, JSON.stringify(conns));
+                } catch (e) {
+                    console.log('POOL_DEBUG introspect fail:', e.message);
+                }
+            }
+            pool.end(err => err ? reject(err) : resolve());
+        });
+    };
+
     dbWrapper.transaction = function(work) {
         return new Promise((resolve, reject) => {
             pool.getConnection((connectionErr, connection) => {
@@ -79,15 +116,22 @@ function callbackToPromise(method, context, sql, params) {
                             err ? reject(err) : resolve(result);
                         });
                     } catch (err) {
+                        const business = err instanceof TxRejected;
                         connection.rollback(() => {
                             connection.release();
-                            reject(err);
+                            // Бизнес-отказ — не ошибка для вызывающего кода:
+                            // сервис передаёт через него дружелюбный результат
+                            // ({ ok: false, ... }), но записи уже откачены.
+                            if (business) resolve(err.payload); else reject(err);
                         });
                     }
                 });
             });
         });
     };
+
+    // Класс бизнес-отказа доступен сервисам: new db.TxRejected({ ok: false, ... })
+    dbWrapper.TxRejected = TxRejected;
 
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(255) UNIQUE NOT NULL,
@@ -252,6 +296,22 @@ function callbackToPromise(method, context, sql, params) {
         created_at BIGINT NOT NULL,
         executed_at BIGINT NULL
     )`);
+    // Журнал начислений монет: UNIQUE(user_id, ref) делает повторное начисление
+    // того же события невозможным (идемпотентность наград, см. coinsService).
+    // Миграция 004 создаёт ту же таблицу — для установки, обновляемой с кодом,
+    // обе записи идемпотентны и не конфликтуют.
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS coin_awards (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        ref VARCHAR(64) NOT NULL,
+        amount INT NOT NULL,
+        reason VARCHAR(32) NULL,
+        created_at BIGINT NOT NULL,
+        UNIQUE KEY uq_coin_award (user_id, ref),
+        INDEX idx_coin_awards_user (user_id, created_at),
+        CONSTRAINT fk_coin_awards_user FOREIGN KEY (user_id)
+            REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB`);
     [
         ['server_info', ''], ['server_info_ts', '0'], ['registration_admin_lock', '1'], ['hint_limit', '3'],
         ['hint_cost_reveal_one', '30'], ['hint_cost_reveal_pair', '50'],
@@ -277,6 +337,9 @@ function callbackToPromise(method, context, sql, params) {
         ['users', 'peak_rating', 'INT DEFAULT 1500'],
         ['users', 'rating_win_streak', 'INT DEFAULT 0'],
         ['users', 'rating_loss_streak', 'INT DEFAULT 0'],
+        // Версия сессий для отзыва: инкрементируется при сбросе/смене пароля,
+        // сессии со старым значением отклоняются (middleware/sessionRevocation)
+        ['users', 'sess_ver', 'INT DEFAULT 0'],
         ['users', 'active_card_skin', "VARCHAR(64) DEFAULT 'card_default'"],
         ['users', 'active_board_bg', "VARCHAR(64) DEFAULT 'bg_default'"],
         ['users', 'active_match_color', "VARCHAR(64) DEFAULT 'color_blue'"],
@@ -389,11 +452,12 @@ const REQUIRED_TABLES = [
     'server_announcements',
     'announcement_claims',
     'rating_history',
-    'rating_resets'
+    'rating_resets',
+    'coin_awards'
 ];
 
 const REQUIRED_COLUMNS = {
-    users: ['id', 'username', 'password', 'is_admin', 'coins', 'last_daily_bonus', 'daily_streak', 'active_card_skin', 'active_board_bg', 'active_match_color', 'active_avatar_frame', 'active_title'],
+    users: ['id', 'username', 'password', 'is_admin', 'coins', 'last_daily_bonus', 'daily_streak', 'active_card_skin', 'active_board_bg', 'active_match_color', 'active_avatar_frame', 'active_title', 'sess_ver'],
     leaderboard: ['id', 'user_id', 'username', 'category', 'score', 'date'],
     game_history: ['id', 'player1_id', 'player2_id', 'winner_id', 'is_bot_game', 'failed_flips', 'max_combo', 'grid_size', 'played_at'],
     categories: ['id', 'key_name', 'display_name', 'emojis', 'image_url', 'repr_emoji'],

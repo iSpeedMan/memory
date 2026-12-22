@@ -54,6 +54,29 @@ describe('MySQL transactions', () => {
         expect(row.count).toBe(0);
     });
 
+    test('TxRejected: rolls back and resolves with payload', async () => {
+        // Бизнес-отказ после частичной записи: вставка должна откатиться,
+        // а промис — РЕШИТЬСЯ payload'ом (это не ошибка для вызывающего кода).
+        const payload = { ok: false, error: 'not_enough_coins' };
+        const result = await db.transaction(async tx => {
+            await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', ['reject-1']);
+            throw new db.TxRejected(payload);
+        });
+        expect(result).toEqual(payload);
+        const row = await get(
+            'SELECT COUNT(*) AS count FROM transaction_test WHERE marker = ?',
+            ['reject-1']
+        );
+        expect(row.count).toBe(0);
+    });
+
+    test('TxRejected: payload survives nested returns and is exported', async () => {
+        expect(typeof db.TxRejected).toBe('function');
+        const err = new db.TxRejected({ ok: false, error: 'x' });
+        expect(err instanceof Error).toBe(true);
+        expect(err.payload).toEqual({ ok: false, error: 'x' });
+    });
+
     test('runs concurrent transactions without losing writes', async () => {
         const transactions = Array.from({ length: 8 }, (_, index) => db.transaction(async tx => {
             await tx.run('INSERT INTO transaction_test (marker) VALUES (?)', [`parallel-${index}`]);
