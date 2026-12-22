@@ -2,6 +2,7 @@ const db = require('../db');
 const logger = require('../utils/logger');
 const coinsService = require('./coinsService');
 const ratingService = require('./ratingService');
+const outboxService = require('./outboxService');
 
 // data.rewards — необязательный массив наград [{ userId, amount, reason }],
 // начисляемых в той же транзакции, что и запись матча (этап 2.3): краш или
@@ -18,11 +19,17 @@ const ratingService = require('./ratingService');
 // лидерборда пишутся в той же транзакции (раньше — рассыпанные INSERT'ы
 // мимо транзакции).
 //
+// data.outboxEvents — необязательный массив побочных эффектов матча
+// [{ userId, quest: { isWinner, maxCombo }, check: {...} }]: публикуется
+// событием match_completed в event_outbox В ЭТОЙ ЖЕ транзакции (аудит 3,
+// P2-4). Воркер outboxService доводит квесты/достижения после коммита —
+// сбой БД в окне «матч записан, квесты ещё нет» больше не теряет прогресс.
+//
 // callback(err, { gameId, coins, ratings, streaks }).
 function addGameResult(data, callback) {
     const { player1Id, player2Id, player1Name, player2Name, player1Score, player2Score,
             category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize,
-            rewards, rating, leaderboard } = data;
+            rewards, rating, leaderboard, outboxEvents } = data;
     let winnerId = null;
     if (player1Score > player2Score) {
         winnerId = player1Id;
@@ -75,6 +82,9 @@ function addGameResult(data, callback) {
                 [category, lb.score, lb.userId]
             );
         }
+        // Событие побочных эффектов — в общей транзакции финиша: либо и матч,
+        // и событие закоммичены, либо откатилось всё разом
+        await outboxService.enqueueMatchCompletedInTx(tx, outboxEvents, gameId);
         return { gameId, coins, ratings, streaks };
     }).then(({ gameId, coins, ratings, streaks }) => callback(null, { gameId, coins, ratings, streaks }))
       .catch(err => {

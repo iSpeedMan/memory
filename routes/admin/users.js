@@ -110,6 +110,10 @@ router.delete('/users/:id', isAdmin, async (req, res) => {
                 await tx.run('DELETE FROM leaderboard WHERE user_id = ? OR username = ?', [id, user.username]);
                 await tx.run('DELETE FROM user_card_stats WHERE user_id = ?', [id]);
                 await tx.run('DELETE FROM game_history WHERE player1_id = ? OR player2_id = ?', [id, id]);
+                // rating_history — единственная историческая таблица без FK-cascade
+                // (остальные покрывает ON DELETE CASCADE): чистим вручную по
+                // образцу game_history — записи обеих сторон матча уходят вместе.
+                await tx.run('DELETE FROM rating_history WHERE user_id = ? OR opponent_id = ?', [id, id]);
                 await tx.run('DELETE FROM user_achievements WHERE user_id = ?', [id]);
                 await tx.run('DELETE FROM user_inventory WHERE user_id = ?', [id]);
                 await tx.run('DELETE FROM announcement_claims WHERE user_id = ?', [id]);
@@ -119,6 +123,15 @@ router.delete('/users/:id', isAdmin, async (req, res) => {
                 return res.status(404).json({ error: i18n.t('user_not_found', lang) });
             }
             cache.invalidate('admin:users', 'admin:stats');
+            // Аудит 3, P1: закрыть WS-соединения удалённого пользователя строго
+            // ПОСЛЕ успешного COMMIT — при откате транзакции disconnect был бы
+            // ложным. Сокеты закрываются штатным путём disconnect: комнаты
+            // обрабатывают уход как обычный обрыв связи. Повторное подключение
+            // будет отклонено хендшейком: строки пользователя в БД больше нет
+            // (websocket/auth.js отвечает 'revoked' и на «нет строки»).
+            // Импорт ленивый — websocket-граф не нужен маршруту при загрузке.
+            const { disconnectUser } = require('../../websocket/state/connections');
+            disconnectUser(id);
             res.json({ success: true });
         } catch (e) {
             res.status(500).json({ error: i18n.t('database_error', lang) });

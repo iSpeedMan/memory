@@ -93,8 +93,14 @@ intentionally have no foreign keys.
 
 `/ready` must return HTTP 200 before traffic is considered healthy. It checks
 the MySQL schema, that all migrations are applied (`migrations: ok`), and — when
-`REDIS_REQUIRED=true` — that Redis is reachable; any of these failing yields
+Redis is required — that Redis is reachable; any of these failing yields
 HTTP 503.
+
+Redis is **required by default in production** (`NODE_ENV=production`): the
+server refuses to start without a reachable Redis unless the operator sets
+`REDIS_REQUIRED=false` explicitly, and `conf.js` rejects a production config
+that requires Redis without `REDIS_URL`. Outside production Redis stays
+optional and the explicit `REDIS_REQUIRED=true` flag enables the same gate.
 
 ## Restore outline
 

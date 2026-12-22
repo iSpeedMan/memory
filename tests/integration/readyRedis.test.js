@@ -1,0 +1,54 @@
+'use strict';
+
+// /ready при отказе Redis (аудит 3, P3): при REDIS_REQUIRED=true падение
+// Redis после старта — это деградация, которую мониторинг обязан видеть
+// по 503 (сессии и rate-limit в этот момент неработоспособны). Состояние
+// Redis-менеджера переводим напрямую: синглтон общий с app.js, живой
+// сервис Redis на сервере не трогаем.
+const request = require('supertest');
+const redis = require('../../services/redis');
+const conf = require('../../conf');
+
+let app;
+const origRequired = conf.redis.required;
+
+beforeAll(async () => {
+    // Дожидаемся миграций в этом процессе: /ready считает статус прогонов
+    const db = require('../../db');
+    await require('../../db/migrator').schedule(db);
+    ({ app } = require('../../app'));
+});
+
+afterAll(() => {
+    conf.redis.required = origRequired;
+    redis._available = false;
+    redis._client = null;
+});
+
+describe('GET /ready — отказ Redis (аудит 3, P3)', () => {
+    test('required=true, Redis умер после старта → 503 "down (required)"', async () => {
+        conf.redis.required = true;
+        redis._client = {};        // имитируем подключённый клиент
+        redis._available = true;
+        const ok = await request(app).get('/ready');
+        expect(ok.status).toBe(200);
+        expect(ok.body.redis).toBe('connected');
+
+        redis._available = false;  // отказ уже после старта
+        const down = await request(app).get('/ready');
+        expect(down.status).toBe(503);
+        expect(down.body.status).toBe('not_ready');
+        expect(down.body.redis).toBe('down (required)');
+        expect(down.body.migrations).toBe('ok');
+        expect(down.body.database).toBe('ready');
+    });
+
+    test('required=false: недоступный Redis не мешает готовности', async () => {
+        conf.redis.required = false;
+        redis._client = null;
+        redis._available = false;
+        const res = await request(app).get('/ready');
+        expect(res.status).toBe(200);
+        expect(res.body.redis).toBe('disabled');
+    });
+});

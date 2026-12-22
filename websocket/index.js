@@ -17,6 +17,7 @@ const {
 const logger = require('../utils/logger');
 const coinsService = require('../services/coinsService');
 const friendNotifier = require('../services/friendNotifier');
+const outboxService = require('../services/outboxService');
 
 const {
     connectedSockets,
@@ -51,6 +52,9 @@ function initWebSocket(io) {
     loadAnnouncementsCache(db);
     // Плановый сброс рейтинга: подхватываем активный план из БД
     ratingResetService.init(io);
+    // Transactional outbox (аудит 3, P2-4): бэкстоп-опрос отложенных событий
+    // квестов/достижений; мгновенный толчок после финиша делает kick()
+    outboxService.init(io);
 
     const roomCleanupInterval = setInterval(() => cleanupOldRooms(io), 5 * 60 * 1000);
     const heartbeatInterval = setInterval(() => {
@@ -79,43 +83,38 @@ function initWebSocket(io) {
     }
     module.exports.cleanupIntervals = cleanupIntervals;
 
+    const { authenticateHandshake } = require('./auth');
+
+    // Авторизация хендшейка (аудит 3, P1): проверка сессии и лимита соединений
+    // выполняется В MIDDLEWARE, до socket.join и регистрации обработчиков.
+    // Отклонённый сокет не получает ни одного игрового события и не занимает
+    // реестр connectedSockets. Сбой БД отклоняет соединение (fail-closed) —
+    // клиент переподключится, когда БД ответит.
+    io.use((socket, next) => {
+        if (connectedSockets.size >= MAX_CONNECTED_SOCKETS) {
+            logger.warn('Connection limit reached, rejecting incoming socket');
+            return next(new Error('connection limit reached'));
+        }
+        authenticateHandshake(socket, (err, auth) => {
+            if (err) return next(new Error('session check unavailable'));
+            if (!auth.ok) return next(new Error(auth.reason === 'revoked' ? 'session revoked' : 'unauthorized'));
+            socket.data.userId = auth.userId;
+            socket.data.sessVer = auth.sessVer;
+            socket.data.sessionId = auth.sessionId;
+            next();
+        });
+    });
+
     io.on('connection', (socket) => {
         const session = socket.request.session;
-        if (!session || !session.userId) {
-            // Неаутентифицированный сокет не должен оставаться висеть:
-            // он расходует память/фд и получает широковещательные события.
-            socket.disconnect(true);
-            return;
-        }
-        if (connectedSockets.size >= MAX_CONNECTED_SOCKETS) {
-            logger.warn({ userId: session.userId }, 'Connection limit reached, disconnecting socket');
-            socket.disconnect(true);
-            return;
-        }
-
-        // Отзыв сессий (users.sess_ver): подключение со сессией старой версии
-        // (пароль сброшен/сменён после логина) закрывается, как только
-        // завершится проверка. Хендлеры регистрируются сразу — окно между
-        // коннектом и проверкой длится миллисекунды и ограничено одним
-        // «хвостовым» жестом; соединение в любом случае закрывается.
-        db.get('SELECT sess_ver FROM users WHERE id = ?', [session.userId], (err, row) => {
-            if (err) {
-                // Сбой БД не рвём живые соединения — есть общий reconnect/store
-                logger.warn({ err, userId: session.userId }, 'Session version check failed');
-                return;
-            }
-            if (!row || Number(session.sessVer || 0) !== Number(row.sess_ver || 0)) {
-                logger.info({ userId: session.userId }, 'Revoked session socket disconnected');
-                socket.disconnect(true);
-            }
-        });
+        const userId = socket.data.userId;
 
         socket.join('lobby');
-        socket.join(`user_${session.userId}`);
-        connectedSockets.set(socket.id, { userId: session.userId, lastPing: Date.now() });
+        socket.join(`user_${userId}`);
+        connectedSockets.set(socket.id, { userId, sessionId: socket.data.sessionId, lastPing: Date.now() });
 
-        if (getUserSocketCount(session.userId) === 1) {
-            notifyFriendsOfStatus(session.userId, true);
+        if (getUserSocketCount(userId) === 1) {
+            notifyFriendsOfStatus(userId, true);
         }
 
         // Счётчик онлайна: уникальные пользователи, рассылаем всем при
@@ -134,7 +133,7 @@ function initWebSocket(io) {
         const rr = ratingResetService.getActive();
         if (rr) socket.emit('ratingResetScheduled', { scheduledAt: rr.scheduledAt });
 
-        coinsService.getCoins(session.userId, (err, coins) => {
+        coinsService.getCoins(userId, (err, coins) => {
             if (!err) socket.emit('coinsUpdate', { coins, delta: 0, reason: 'init' });
         });
 
@@ -180,9 +179,9 @@ function initWebSocket(io) {
         handleRematch(io, socket);
 
         socket.on('disconnect', () => {
-            const remaining = getUserSocketCount(session.userId);
+            const remaining = getUserSocketCount(userId);
             if (remaining <= 1) {
-                notifyFriendsOfStatus(session.userId, false);
+                notifyFriendsOfStatus(userId, false);
             }
         });
 

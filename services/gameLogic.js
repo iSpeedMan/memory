@@ -4,8 +4,7 @@ const { getRoom, deleteRoom, markRoomsDirty, broadcastRoomsList } = require('./r
 const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
 const { addGameResult } = require('./gameHistory');
-const { checkAndAward } = require('./achievementService');
-const questsService = require('./questsService');
+const outboxService = require('./outboxService');
 const { playBotTurn } = require('./botLogic');
 const { cleanChatHistory } = require('../websocket/chatHandlers');
 const coinsService = require('./coinsService');
@@ -25,6 +24,26 @@ function debouncedInvalidateLeaderboard(io) {
         leaderboardDebounceTimer = null;
         invalidateLeaderboard(io);
     }, 500);
+}
+
+// Повторная фиксация финиша (аудит 3, P2): разовый сбой БД (короткий
+// недоступный интервал, рестарт, таймаут) не должен терять результат матча.
+// addGameResult атомарен: неудачная попытка откатывается ЦЕЛИКОМ (в БД нет
+// ни истории, ни наград, ни Elo), повтор начинается с чистого листа — реф
+// coin_awards тоже откатился, двойного начисления не будет. Дедлоки уже
+// ретраятся внутри db.transaction, здесь ловим более долгие сбои.
+// Попытки: сразу, +300 мс, +1000 мс. Если БД недоступна дольше ~1,3 с —
+// завершаем игру по старому сценарию (sendGameOver без дельт, комната
+// удаляется) и фиксируем потерю в error-логе: бесконечно висящий экран
+// итогов для игроков хуже редкой потери статистики при полном отказе БД.
+const FINISH_RETRY_DELAYS_MS = [300, 1000];
+
+function recordFinish(data, cb, attempt = 0) {
+    addGameResult(data, (err, res) => {
+        if (!err || attempt >= FINISH_RETRY_DELAYS_MS.length) return cb(err, res);
+        logger.warn({ err, attempt: attempt + 1 }, 'finishGame: record failed — retrying');
+        setTimeout(() => recordFinish(data, cb, attempt + 1), FINISH_RETRY_DELAYS_MS[attempt]);
+    });
 }
 
 function upsertCardStat(userId, category, cardValue) {
@@ -264,7 +283,18 @@ function finishGame(io, room, roomId) {
             const outcome = isWinner ? 'win' : isDraw ? 'draw' : 'loss';
             const reward = isWinner ? winCoins : isDraw ? drawCoins : lossCoins;
             const humanHintsUsed = (room.hintsState && room.hintsState[human.id]) ? (room.hintsState[human.id].count || 0) : 0;
-            addGameResult({
+            // Событие побочных эффектов для outbox (аудит 3, P2-4): контекст
+            // игрока для квестов (персональное комбо) и проверок достижений
+            const outboxEvents = [{
+                userId: human.id,
+                quest: { isWinner, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[human.id]) || 0 },
+                check: {
+                    isBotGame: true, botDifficulty: room.botDifficulty,
+                    isWinner, category, maxCombo, failedFlips, gridSize,
+                    myScore: human.score, oppScore: bot.score, hintsUsed: humanHintsUsed
+                }
+            }];
+            recordFinish({
                 player1Id: human.id, player2Id: null,
                 player1Name: human.name, player2Name: bot.name,
                 player1Score: human.score, player2Score: bot.score,
@@ -273,20 +303,19 @@ function finishGame(io, room, roomId) {
                 // Награда за матч — в транзакции addGameResult (этап 2.3)
                 rewards: [{ userId: human.id, amount: reward, reason: outcome }],
                 // Лидерборд — в общей транзакции финиша (аудит P2)
-                leaderboard: [{ userId: human.id, score: human.score }]
+                leaderboard: [{ userId: human.id, score: human.score }],
+                outboxEvents
             }, (err, res) => {
                 if (err) {
-                    // Игра в памяти завершена в любом случае; в БД нет частичных
-                    // записей — транзакция финиша откатилась целиком
+                    // Ретраи исчерпаны: игра в памяти завершена в любом случае;
+                    // в БД нет частичных записей — транзакция финиша откатилась
                     logger.error({ err }, 'finishGame: bot match not recorded (tx rolled back)');
                 } else {
                     emitGameCoins(io, res);
-                    checkAndAward(human.id, {
-                        isBotGame: true, botDifficulty: room.botDifficulty,
-                        isWinner, category, maxCombo, failedFlips, gridSize,
-                        myScore: human.score, oppScore: bot.score, hintsUsed: humanHintsUsed
-                    }, io);
-                    questsService.updateProgress(human.id, { isWinner, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[human.id]) || 0 }, io);
+                    // Квесты/достижения больше не выполняются здесь напрямую:
+                    // они опубликованы событием в транзакции финиша, воркер
+                    // outbox доводит их после коммита (kick — мгновенный запуск)
+                    outboxService.kick();
                 }
                 sendGameOver(null, null);
             });
@@ -302,7 +331,20 @@ function finishGame(io, room, roomId) {
             const p2Outcome = p2.score > p1.score ? 'win' : p2.score === p1.score ? 'draw' : 'loss';
             const p1Reward = p1Outcome === 'win' ? winCoins : p1Outcome === 'draw' ? drawCoins : lossCoins;
             const p2Reward = p2Outcome === 'win' ? winCoins : p2Outcome === 'draw' ? drawCoins : lossCoins;
-            addGameResult({
+            // События побочных эффектов обоих игроков для outbox (аудит 3, P2-4)
+            const outboxEvents = [
+                {
+                    userId: p1.id,
+                    quest: { isWinner: p1.score > p2.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p1.id]) || 0 },
+                    check: { isBotGame: false, isWinner: p1.score > p2.score, category, maxCombo, failedFlips, gridSize, myScore: p1.score, oppScore: p2.score, hintsUsed: p1HintsUsed }
+                },
+                {
+                    userId: p2.id,
+                    quest: { isWinner: p2.score > p1.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p2.id]) || 0 },
+                    check: { isBotGame: false, isWinner: p2.score > p1.score, category, maxCombo, failedFlips, gridSize, myScore: p2.score, oppScore: p1.score, hintsUsed: p2HintsUsed }
+                },
+            ];
+            recordFinish({
                 player1Id: p1.id, player2Id: p2.id,
                 player1Name: p1.name, player2Name: p2.name,
                 player1Score: p1.score, player2Score: p2.score,
@@ -321,20 +363,20 @@ function finishGame(io, room, roomId) {
                 leaderboard: [
                     { userId: p1.id, score: p1.score },
                     { userId: p2.id, score: p2.score },
-                ]
+                ],
+                outboxEvents
             }, (err, res) => {
                 if (err) {
-                    // Игра в памяти завершена — игроки получают итог без дельт
-                    // рейтинга; частичных записей в БД нет
+                    // Ретраи исчерпаны: игра в памяти завершена — игроки получают
+                    // итог без дельт рейтинга; частичных записей в БД нет
                     logger.error({ err }, 'finishGame: match finish tx rolled back');
                     sendGameOver(null, null);
                     return;
                 }
                 emitGameCoins(io, res);
-                checkAndAward(p1.id, { isBotGame: false, isWinner: p1.score > p2.score, category, maxCombo, failedFlips, gridSize, myScore: p1.score, oppScore: p2.score, hintsUsed: p1HintsUsed }, io);
-                checkAndAward(p2.id, { isBotGame: false, isWinner: p2.score > p1.score, category, maxCombo, failedFlips, gridSize, myScore: p2.score, oppScore: p1.score, hintsUsed: p2HintsUsed }, io);
-                questsService.updateProgress(p1.id, { isWinner: p1.score > p2.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p1.id]) || 0 }, io);
-                questsService.updateProgress(p2.id, { isWinner: p2.score > p1.score, maxCombo: (room.playerMaxCombo && room.playerMaxCombo[p2.id]) || 0 }, io);
+                // Квесты/достижения — через outbox (аудит 3, P2-4): события
+                // записаны в БД транзакцией финиша, kick запускает воркера сразу
+                outboxService.kick();
                 sendGameOver(res.streaks || {}, res.ratings || null);
             });
 

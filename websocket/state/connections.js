@@ -23,12 +23,30 @@ function emitToUser(userId, event, data) {
 }
 
 // Принудительное закрытие всех открытых WebSocket-соединений пользователя
-// (смена/сброс пароля). HTTP-сессии со старой версией отзывает middleware,
-// но открытые WS-сокеты живут независимо от HTTP-сессии — их закрываем
-// напрямую. Клиент переподключится автоматически: свежий хендшейк прочитает
-// актуальную sess_ver из стора и пройдёт проверку при коннекте.
+// (смена/сброс пароля, удаление аккаунта). HTTP-сессии со старой версией
+// отзывает middleware, но открытые WS-сокеты живут независимо от HTTP-сессии —
+// их закрываем напрямую. Клиент переподключится автоматически: свежий
+// хендшейк прочитает актуальную sess_ver из стора и пройдёт проверку при
+// коннекте (а при удалении аккаунта — будет отклонён: строки в БД больше нет).
 function disconnectUser(userId) {
     if (_io) _io.in(`user_${userId}`).disconnectSockets(true);
+}
+
+// Точечный отзыв: закрыть сокеты ОДНОЙ HTTP-сессии пользователя (logout).
+// Смена пароля убивает все устройства (disconnectUser), выход из аккаунта —
+// только конкретную сессию: сокеты других устройств остаются валидными.
+// sessionId привязывается к сокету в хендшейке (websocket/auth.js).
+function disconnectSession(userId, sessionId) {
+    if (!_io || !sessionId) return 0;
+    let closed = 0;
+    for (const [socketId, info] of connectedSockets) {
+        if (info.userId === userId && info.sessionId === sessionId) {
+            const sock = _io.sockets.sockets.get(socketId);
+            if (sock) { sock.disconnect(true); closed++; }
+            connectedSockets.delete(socketId);
+        }
+    }
+    return closed;
 }
 
 function getUserSocketCount(userId) {
@@ -127,6 +145,7 @@ module.exports = {
     getOnlineCount,
     emitToUser,
     disconnectUser,
+    disconnectSession,
     getUserSocketCount,
     broadcastServerInfo,
     broadcastAnnouncements,

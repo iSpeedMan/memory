@@ -28,7 +28,11 @@ function prepareVolume(root) {
                 SESSION_SECRET: 'test-only-session-secret-'.padEnd(40, 'x'),
                 FIRST_ADMIN_PASSWORD: 'test-only-admin-password',
                 BCRYPT_ROUNDS: '12',
-                PERSISTENT_DATA_DIR: root
+                PERSISTENT_DATA_DIR: root,
+                // Redis в production обязателен по умолчанию (аудит 3):
+                // conf.js без REDIS_URL не загрузится, а этот файл тестирует
+                // тома, не политику Redis
+                REDIS_URL: 'redis://127.0.0.1:6379/0'
             },
             encoding: 'utf8'
         }
@@ -62,7 +66,8 @@ function checkUploadPath(root) {
                 SESSION_SECRET: 'test-only-session-secret-'.padEnd(40, 'x'),
                 FIRST_ADMIN_PASSWORD: 'test-only-admin-password',
                 BCRYPT_ROUNDS: '12',
-                PERSISTENT_DATA_DIR: root
+                PERSISTENT_DATA_DIR: root,
+                REDIS_URL: 'redis://127.0.0.1:6379/0'
             },
             encoding: 'utf8'
         }

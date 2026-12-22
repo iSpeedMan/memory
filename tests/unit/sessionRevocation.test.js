@@ -1,8 +1,9 @@
 'use strict';
 
-// Отзыв сессий (этап 2.4): middleware сравнивает sess_ver, зафиксированный в
-// сессии при логине, с users.sess_ver. Расхождение (сброс/смена пароля) или
-// отсутствие строки пользователя -> destroy + 401. Сбой БД сессии не рвёт.
+// Отзыв сессий (этап 2.4, обновлено аудитом 3): middleware сравнивает sess_ver,
+// зафиксированный в сессии при логине, с users.sess_ver. Расхождение (сброс/
+// смена пароля) или отсутствие строки пользователя -> destroy + 401. Сбой БД —
+// fail-closed: 503, запрос не пропускается.
 
 jest.mock('../../db', () => ({ get: jest.fn() }));
 const db = require('../../db');
@@ -72,15 +73,21 @@ describe('sessionRevocation middleware', () => {
         expect(res.status).toHaveBeenCalledWith(401);
     });
 
-    test('db error does not revoke the session', () => {
+    test('db error fails closed: 503, запрос не пропускается', () => {
+        // Аудит 3, P2: «не удалось проверить» ≠ «сессия валидна». Отзыв сессий
+        // должен работать предсказуемо: при недоступности БД защищённый запрос
+        // отклоняется с 503 (сбой сервера), а не продолжается (fail-open).
         db.get.mockImplementationOnce((sql, params, cb) => cb(new Error('db down')));
         const next = jest.fn();
+        const res = makeRes();
         const session = { userId: 5, sessVer: 0, destroy: jest.fn() };
 
-        sessionRevocation(makeReq(session), makeRes(), next);
+        sessionRevocation(makeReq(session), res, next);
 
-        expect(next).toHaveBeenCalledTimes(1);
+        expect(next).not.toHaveBeenCalled();
         expect(session.destroy).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
     });
 });
 
@@ -103,5 +110,44 @@ describe('revokeUserSessions disconnects WS sockets', () => {
     test('without io instance it is a quiet no-op', () => {
         setIo(null);
         expect(() => revokeUserSessions(1)).not.toThrow();
+    });
+});
+
+// disconnectSession (аудит 3, P1 — logout): закрывает только сокеты КОНКРЕТНОЙ
+// HTTP-сессии. Смена пароля убивает все устройства пользователя (revokeUserSessions
+// выше), выход из аккаунта — лишь устройства, вошедшие в этой сессии.
+describe('disconnectSession закрывает только сокеты данной сессии', () => {
+    const { setIo, connectedSockets, disconnectSession } = require('../../websocket/state/connections');
+
+    afterEach(() => {
+        connectedSockets.clear();
+        setIo(null);
+    });
+
+    test('совпадающие userId+sessionId закрываются, остальные живут', () => {
+        const disconnected = [];
+        const makeSock = id => ({ disconnect: () => disconnected.push(id) });
+        setIo({
+            sockets: {
+                sockets: new Map([['s1', makeSock('s1')], ['s2', makeSock('s2')], ['s3', makeSock('s3')]])
+            }
+        });
+        connectedSockets.set('s1', { userId: 42, sessionId: 'sess_A', lastPing: Date.now() });
+        connectedSockets.set('s2', { userId: 42, sessionId: 'sess_B', lastPing: Date.now() }); // другой вход того же юзера
+        connectedSockets.set('s3', { userId: 43, sessionId: 'sess_A', lastPing: Date.now() }); // тот же вход другого юзера
+
+        const closed = disconnectSession(42, 'sess_A');
+
+        expect(closed).toBe(1);
+        expect(disconnected).toEqual(['s1']);
+        expect(connectedSockets.has('s1')).toBe(false);
+        expect(connectedSockets.has('s2')).toBe(true);
+        expect(connectedSockets.has('s3')).toBe(true);
+    });
+
+    test('без io или без sessionId — no-op', () => {
+        setIo(null);
+        expect(disconnectSession(1, 'sess_X')).toBe(0);
+        expect(disconnectSession(1, null)).toBe(0);
     });
 });

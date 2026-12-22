@@ -16,7 +16,10 @@ const productionEnv = {
     SESSION_SECRET: 'test-only-session-secret-'.padEnd(40, 'x'),
     FIRST_ADMIN_PASSWORD: 'test-only-admin-password',
     BCRYPT_ROUNDS: '12',
-    PERSISTENT_DATA_DIR: persistentDir
+    PERSISTENT_DATA_DIR: persistentDir,
+    // Redis в production обязателен по умолчанию (аудит 3) — без REDIS_URL
+    // conf.js откажется загружаться (проверяется отдельным тестом ниже)
+    REDIS_URL: 'redis://127.0.0.1:6379/0'
 };
 
 function loadConf(overrides = {}) {
@@ -66,5 +69,18 @@ describe('production deployment configuration', () => {
         const result = loadConf({ BACKUP_DIR: '../outside-backups' });
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain('BACKUP_DIR must be inside PERSISTENT_DATA_DIR');
+    });
+
+    test('rejects production config without REDIS_URL while Redis is required', () => {
+        // Redis обязателен в production по умолчанию; явное REDIS_REQUIRED=false
+        // — единственный осознанный способ запуститься без Redis
+        const result = loadConf({ REDIS_URL: '' });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('REDIS_URL must be configured in production');
+    });
+
+    test('REDIS_REQUIRED=false allows production without REDIS_URL', () => {
+        const result = loadConf({ REDIS_URL: '', REDIS_REQUIRED: 'false' });
+        expect(result.status).toBe(0);
     });
 });

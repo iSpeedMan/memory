@@ -39,26 +39,46 @@ function getQuest(key) {
 }
 
 /**
- * Инкремент прогресса по итогам одной завершённой игры.
+ * Список инкрементов по итогам одной завершённой игры — общее ядро для
+ * прямого вызова (updateProgress) и outbox-воркера (applyProgressInTx).
  * ctx: { isWinner: boolean, maxCombo: number } — maxCombo персональный
  * (лучшее комбо именно этого игрока в этой партии).
  */
-function updateProgress(userId, ctx, io) {
-    if (!userId) return;
-    const date = todayStr();
+function buildQuestUpdates(userId, ctx, date) {
+    if (!userId) return [];
     const updates = [{ quest: getQuest('play_games'), value: 1 }];
     if (ctx && ctx.isWinner) updates.push({ quest: getQuest('win_games'), value: 1 });
     if (ctx && ctx.maxCombo > 0) updates.push({ quest: getQuest('combo_master'), value: ctx.maxCombo });
+    return updates
+        .filter(({ quest, value }) => quest && value > 0)
+        .map(({ quest, value }) => ({
+            key: quest.key,
+            // type 'max' — progress = максимум (лучшая серия комбо за день),
+            // 'accumulate' — progress копится по дельте за игру
+            sql: quest.type === 'max'
+                ? 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = GREATEST(progress, VALUES(progress))'
+                : 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = progress + VALUES(progress)',
+            params: [userId, date, quest.key, value]
+        }));
+}
 
-    updates.forEach(({ quest, value }) => {
-        if (!quest || !(value > 0)) return;
-        const sql = quest.type === 'max'
-            ? 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = GREATEST(progress, VALUES(progress))'
-            : 'INSERT INTO user_quests (user_id, quest_date, quest_key, progress) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE progress = progress + VALUES(progress)';
-        db.run(sql, [userId, date, quest.key, value], (err) => {
-            if (err) logger.warn({ err, userId, quest: quest.key }, 'quest progress update failed');
+function updateProgress(userId, ctx, io) {
+    const date = todayStr();
+    buildQuestUpdates(userId, ctx, date).forEach(({ key, sql, params }) => {
+        db.run(sql, params, (err) => {
+            if (err) logger.warn({ err, userId, quest: key }, 'quest progress update failed');
         });
     });
+}
+
+/**
+ * Те же инкременты внутри переданной транзакции — для outbox-воркера
+ * (аудит 3, P2-4): атомарно с отметкой обработки события, сбой откатывает
+ * весь прогресс партии разом.
+ */
+function applyProgressInTx(tx, userId, ctx, date) {
+    const day = date || todayStr();
+    return Promise.all(buildQuestUpdates(userId, ctx, day).map(({ sql, params }) => tx.run(sql, params)));
 }
 
 function getStatus(userId, callback) {
@@ -132,4 +152,4 @@ function claim(userId, questKey, io, callback) {
     });
 }
 
-module.exports = { updateProgress, getStatus, claim, QUESTS };
+module.exports = { updateProgress, applyProgressInTx, getStatus, claim, QUESTS };

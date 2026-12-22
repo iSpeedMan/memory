@@ -59,6 +59,17 @@ if (isProduction) {
         if (!env[name]) throw new Error(`${name} must be configured for production MySQL`);
     }
 }
+// Redis в production обязателен по умолчанию (аудит 3, P2): сессии и
+// rate-limit должны жить в Redis, а не в памяти процесса. Явное
+// REDIS_REQUIRED=false возвращает опциональный режим — это осознанный выбор
+// администратора, а не забытая переменная. Если Redis обязателен, но REDIS_URL
+// не задан — конфигурация некорректна: ошибка на старте вместо позднего
+// отказа сессий-стора.
+const redisRequired = env.REDIS_REQUIRED === 'true' ||
+    (isProduction && env.REDIS_REQUIRED !== 'false');
+if (isProduction && redisRequired && !env.REDIS_URL) {
+    throw new Error('REDIS_URL must be configured in production (Redis is required by default; set REDIS_REQUIRED=false to opt out)');
+}
 let sessionSecret = env.SESSION_SECRET;
 if (!sessionSecret && isProduction) {
     throw new Error('SESSION_SECRET must be configured in production');
@@ -106,11 +117,11 @@ module.exports = {
 
     redis: {
         url: env.REDIS_URL || null,
-        // Явная политика Redis: true — без доступного Redis сервер не стартует
-        // (сессии и rate-limit обязаны жить в Redis). Специально НЕ завязано
-        // на NODE_ENV: на текущем сервере production-режим сознательно не
-        // включается, а гейт нужен именно там, где Redis реально требуется.
-        required: env.REDIS_REQUIRED === 'true'
+        // true — без доступного Redis сервер не стартует (сессии и rate-limit
+        // обязаны жить в Redis). В production Redis обязателен ПО УМОЛЧАНИЮ
+        // (см. redisRequired выше); вне production — только по явному флагу:
+        // на текущем сервере production-режим сознательно не включается.
+        required: redisRequired
     },
 
     // TTL кэшей (мс) — централизованно, тюнинг в одном месте.

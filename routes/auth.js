@@ -213,8 +213,19 @@ router.post('/login', authLimiter, (req, res) => {
 });
 
 router.post('/logout', (req, res) => {
+    const userId = req.session.userId;
+    const sessionId = req.sessionID;
     req.session.destroy((err) => {
         res.clearCookie('connect.sid');
+        // Аудит 3, P1: HTTP-сессия уничтожена, но уже открытые WS-сокеты от
+        // неё не зависят — закрываем напрямую. Точечно: только сокеты ЭТОЙ
+        // сессии (sessionId привязан в хендшейке), устройства с другими
+        // валидными сессиями не страдают. Импорт ленивый — как в
+        // sessionRevocation, чтобы не тянуть websocket-граф в маршруты.
+        if (userId && sessionId) {
+            const { disconnectSession } = require('../websocket/state/connections');
+            disconnectSession(userId, sessionId);
+        }
         res.json({ success: true });
     });
 });

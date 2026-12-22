@@ -227,91 +227,120 @@ function getUserAchievements(userId, callback) {
  *   1) COUNT(*) + COUNT(DISTINCT category) — за один проход по индексу
  *   2) Общие PvP-счётчики побед/ничьих
  *   3) Последние 10 PvP-игр — только для серий побед
+ *
+ * checkAndAwardAsync — обещание-ядро для outbox-воркера (аудит 3, P2-4):
+ * воркер помечает событие обработанным только после завершения ВСЕХ проверок.
+ * Все внутренние операции либо идемпотентны (INSERT IGNORE), либо гасят
+ * ошибки внутри, поэтому промис разрешается всегда — повтор безопасен.
  */
-function checkAndAward(userId, gameData, io) {
-    if (!userId || userId === 'bot_cpu') return;
+function checkAndAwardAsync(userId, gameData, io) {
+    if (!userId || userId === 'bot_cpu') return Promise.resolve();
     const { isBotGame, botDifficulty, isWinner, category, maxCombo, failedFlips, gridSize, myScore, oppScore, hintsUsed } = gameData;
 
+    const ops = [];
+    const award = (key) => {
+        const p = awardAchievement(userId, key, io);
+        if (p && typeof p.then === 'function') ops.push(p);
+    };
+    // Обёртка запроса: промис разрешается после завершения начислений,
+    // запускаемых из колбэка (иначе Promise.all не увидит поздние награды)
+    const queryAwards = (sql, params, onRow) => new Promise((resolve) => {
+        db.get(sql, params, (err, row) => {
+            if (err || !row) return resolve();
+            Promise.all(onRow(row).filter(Boolean)).then(() => resolve(), () => resolve());
+        });
+    });
+
     // Достижения на основе только текущей игры — без обращения к БД
-    if (gridSize === 8) awardAchievement(userId, 'big_board', io);
-    if (gridSize === 4 && isWinner) awardAchievement(userId, 'small_board_ace', io);
-    if (category === 'unicode') awardAchievement(userId, 'unicode_explorer', io);
-    if (maxCombo >= 5) awardAchievement(userId, 'combo_master', io);
-    if (isWinner && failedFlips === 0) awardAchievement(userId, 'flawless', io);
-    if (isWinner && (hintsUsed === 0)) awardAchievement(userId, 'no_hints_win', io);
+    if (gridSize === 8) award('big_board');
+    if (gridSize === 4 && isWinner) award('small_board_ace');
+    if (category === 'unicode') award('unicode_explorer');
+    if (maxCombo >= 5) award('combo_master');
+    if (isWinner && failedFlips === 0) award('flawless');
+    if (isWinner && (hintsUsed === 0)) award('no_hints_win');
     if (isWinner && typeof myScore === 'number' && typeof oppScore === 'number' && (myScore - oppScore) >= 5) {
-        awardAchievement(userId, 'big_win', io);
+        award('big_win');
     }
     if (isBotGame && isWinner) {
-        if (botDifficulty === 'hard') awardAchievement(userId, 'beat_hard_bot', io);
-        if (botDifficulty === 'grandmaster') awardAchievement(userId, 'beat_gm_bot', io);
+        if (botDifficulty === 'hard') award('beat_hard_bot');
+        if (botDifficulty === 'grandmaster') award('beat_gm_bot');
     }
 
     // Батч 1: общий счётчик игр + кол-во уникальных категорий — один SQL-запрос
-    db.get(
+    ops.push(queryAwards(
         `SELECT COUNT(*) AS total, COUNT(DISTINCT category) AS cats
          FROM game_history
          WHERE player1_id = ? OR player2_id = ?`,
         [userId, userId],
-        (err, row) => {
-            if (err || !row) return;
+        (row) => {
             const total = row.total;
             const cats  = row.cats;
-            if (total >= 10)  awardAchievement(userId, 'veteran', io);
-            if (total >= 50)  awardAchievement(userId, 'experienced', io);
-            if (total >= 100) awardAchievement(userId, 'centurion', io);
-            if (cats  >= 5)   awardAchievement(userId, 'omnivore', io);
+            return [
+                total >= 10  ? award('veteran') : null,
+                total >= 50  ? award('experienced') : null,
+                total >= 100 ? award('centurion') : null,
+                cats  >= 5   ? award('omnivore') : null,
+            ];
         }
-    );
+    ));
 
-    if (isBotGame) return; // дальше только PvP-достижения
+    if (isBotGame) return Promise.all(ops); // дальше только PvP-достижения
 
     const isDraw = typeof myScore === 'number' && myScore === oppScore;
 
     // Общие PvP-пороги считаются по всей истории. Нельзя ограничивать их
     // последними 10 играми: старые победы и ничьи должны сохраняться навсегда.
-    db.get(
+    ops.push(queryAwards(
         `SELECT
              COALESCE(SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END), 0) AS wins,
              COALESCE(SUM(CASE WHEN winner_id IS NULL THEN 1 ELSE 0 END), 0) AS draws
          FROM game_history
          WHERE (player1_id = ? OR player2_id = ?) AND is_bot_game = 0`,
         [userId, userId, userId],
-        (err, stats) => {
-            if (err || !stats) return;
+        (stats) => {
             const wins = Number(stats.wins) || 0;
             const draws = Number(stats.draws) || 0;
-            if (isWinner) {
-                awardAchievementIf(wins >= 3, userId, 'winner', io);
-                awardAchievementIf(wins >= 10, userId, 'pvp_champion', io);
-            }
-            if (isDraw && draws >= 3) awardAchievement(userId, 'draw_king', io);
+            return [
+                isWinner && wins >= 3 ? award('winner') : null,
+                isWinner && wins >= 10 ? award('pvp_champion') : null,
+                isDraw && draws >= 3 ? award('draw_king') : null,
+            ];
         }
-    );
+    ));
 
     // Последние 10 PvP-игр нужны только для win_streak_3/5.
-    db.all(
-        `SELECT winner_id
-         FROM game_history
-         WHERE (player1_id = ? OR player2_id = ?) AND is_bot_game = 0
-            ORDER BY played_at DESC, id DESC LIMIT 10`,
-        [userId, userId],
-        (err, rows) => {
-            if (err || !rows) return;
-
-            if (isWinner) {
-                awardAchievement(userId, 'first_win', io);
-
-                if (rows.length >= 3 && rows.slice(0, 3).every(r => String(r.winner_id) === String(userId))) {
-                    awardAchievement(userId, 'win_streak_3', io);
+    ops.push(new Promise((resolve) => {
+        db.all(
+            `SELECT winner_id
+             FROM game_history
+             WHERE (player1_id = ? OR player2_id = ?) AND is_bot_game = 0
+                ORDER BY played_at DESC, id DESC LIMIT 10`,
+            [userId, userId],
+            (err, rows) => {
+                if (err || !rows) return resolve();
+                const pending = [];
+                if (isWinner) {
+                    pending.push(award('first_win'));
+                    if (rows.length >= 3 && rows.slice(0, 3).every(r => String(r.winner_id) === String(userId))) {
+                        pending.push(award('win_streak_3'));
+                    }
+                    if (rows.length >= 5 && rows.slice(0, 5).every(r => String(r.winner_id) === String(userId))) {
+                        pending.push(award('win_streak_5'));
+                    }
                 }
-                if (rows.length >= 5 && rows.slice(0, 5).every(r => String(r.winner_id) === String(userId))) {
-                    awardAchievement(userId, 'win_streak_5', io);
-                }
+                Promise.all(pending.filter(Boolean)).then(() => resolve(), () => resolve());
             }
+        );
+    }));
 
-        }
-    );
+    return Promise.all(ops);
 }
 
-module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, getProgress, checkAndAward, awardAchievement, awardDailyAchievements, checkGiftCount, checkFriendCount };
+function checkAndAward(userId, gameData, io) {
+    // Обратная совместимость: fire-and-forget, как до outbox-воркера
+    checkAndAwardAsync(userId, gameData, io).catch(err => {
+        logger.warn({ err, userId }, 'checkAndAward failed');
+    });
+}
+
+module.exports = { ACHIEVEMENTS, getAll, getUserAchievements, getAllWithStatus, getProgress, checkAndAward, checkAndAwardAsync, awardAchievement, awardDailyAchievements, checkGiftCount, checkFriendCount };
