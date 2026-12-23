@@ -143,7 +143,12 @@ const sessionMiddleware = session({
     resave: false,
     saveUninitialized: false,
     cookie: {
-        secure: process.env.NODE_ENV === 'production',
+        // Аудит 7 (security), P2: 'auto' вместо привязки к NODE_ENV — сервер
+        // может осознанно жить вне production-режима, но при HTTPS-фронте
+        // (trust proxy + X-Forwarded-Proto от nginx) cookie обязана получить
+        // Secure, иначе сессия уходит и по открытому каналу. Прямые
+        // HTTP-запросы (localhost, drill'и) продолжают работать без флага.
+        secure: 'auto',
         httpOnly: true,
         sameSite: 'strict',
         maxAge: 1000 * 60 * 60 * 24

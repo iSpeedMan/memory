@@ -251,7 +251,7 @@ const options = {
                                     required: ['username', 'password'],
                                     properties: {
                                         username: { type: 'string', minLength: 3, maxLength: 32, example: 'newplayer' },
-                                        password: { type: 'string', minLength: 8, example: 'mypassword' },
+                                        password: { type: 'string', minLength: 12, example: 'mypassword12' },
                                         email: { type: 'string', format: 'email', nullable: true },
                                     },
                                 },
@@ -316,7 +316,7 @@ const options = {
                                     type: 'object',
                                     properties: {
                                         email: { type: 'string', format: 'email', nullable: true },
-                                        newPassword: { type: 'string', minLength: 8, nullable: true },
+                                        newPassword: { type: 'string', minLength: 12, nullable: true },
                                         avatar: { type: 'string', example: '😎' },
                                         theme: { type: 'string', enum: ['dark', 'light'] },
                                         language: { type: 'string', enum: ['ru', 'en', 'auto'] },
@@ -356,7 +356,7 @@ const options = {
                     security: [],
                     requestBody: {
                         required: true,
-                        content: { 'application/json': { schema: { type: 'object', required: ['token', 'newPassword'], properties: { token: { type: 'string' }, newPassword: { type: 'string', minLength: 8 } } } } },
+                        content: { 'application/json': { schema: { type: 'object', required: ['token', 'newPassword'], properties: { token: { type: 'string' }, newPassword: { type: 'string', minLength: 12 } } } } },
                     },
                     responses: {
                         200: { description: 'Пароль сброшен', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },

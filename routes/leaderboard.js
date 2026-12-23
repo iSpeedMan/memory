@@ -52,14 +52,16 @@ router.get('/history', (req, res) => {
     if (limit > 50) limit = 50;
     // Последние рейтинговые матчи игрока: дельта, новый рейтинг, итог, соперник
     db.all(
+        // Аудит 7: limit вычисляется parseInt'ом и клампится выше; плейсхолдер —
+        // чтобы шаблон числа в SQL-тексте не появлялся в принципе.
         `SELECT rh.delta, rh.new_rating AS newRating, rh.result, rh.created_at AS at,
                 u.username AS opponentName, u.avatar AS opponentAvatar
          FROM rating_history rh
          LEFT JOIN users u ON u.id = rh.opponent_id
          WHERE rh.user_id = ?
          ORDER BY rh.id DESC
-         LIMIT ${limit}`,
-        [userId],
+         LIMIT ?`,
+        [userId, limit],
         (err, rows) => {
             if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
             res.json({ history: (rows || []).map(r => ({ ...r, at: Number(r.at), delta: Number(r.delta), newRating: Number(r.newRating) })) });

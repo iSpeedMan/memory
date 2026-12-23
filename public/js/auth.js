@@ -191,7 +191,7 @@ document.getElementById('registerBtn').onclick = async (e) => {
         err.textContent = window.t('username_invalid');
         err.classList.remove('hidden'); return;
     }
-    if (password.length < 8) {
+    if (password.length < 12) {
         err.textContent = window.t('password_too_short');
         err.classList.remove('hidden'); return;
     }
@@ -239,7 +239,7 @@ if (document.getElementById('resetBtn')) {
         const msg = document.getElementById('resetMsg');
 
         if (!newPassword) return;
-        if (newPassword.length < 8) {
+        if (newPassword.length < 12) {
             msg.textContent = window.t('password_too_short');
             msg.classList.remove('hidden'); return;
         }
@@ -270,7 +270,7 @@ if (document.getElementById('logoutBtn')) {
 }
 
 // ==================== INLINE VALIDATION ====================
-const MIN_PASSWORD_LENGTH = 8;
+const MIN_PASSWORD_LENGTH = 12;
 const usernameRegexFront = /^(?=.*[a-zA-Zа-яА-ЯёЁ0-9])[a-zA-Zа-яА-ЯёЁ0-9_-]{3,32}$/;
 
 function setFieldState(input, valid) {

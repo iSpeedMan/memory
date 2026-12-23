@@ -74,10 +74,14 @@ describe('POST /api/register — validation', () => {
         }
     });
 
-    test('rejects password shorter than 8 characters', async () => {
+    test('rejects password shorter than 12 characters', async () => {
+        // Аудит 7: политика унифицирована с админской — минимум 12 символов.
+        // ВАЖНО: этот файл делает ровно 5 вызовов /api/register на прогон —
+        // registerLimiter пропускает 5 запросов в час с одного IP, шестой
+        // получит 429 и сломает независимые от лимитера проверки ниже.
         const res = await request(app)
             .post('/api/register')
-            .send({ username: 'validuser', password: 'short', avatar: '😊' });
+            .send({ username: 'validuser', password: 'short11char', avatar: '😊' });
         expect([400, 200]).toContain(res.status);
         if (res.status === 200) {
             expect(res.body.success).toBe(false);

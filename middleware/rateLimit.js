@@ -59,6 +59,21 @@ const registerLimiter = rateLimit({
     handler: makeRateLimitHandler('rate_limit_register')
 });
 
+// Аудит 7 (security), P1: forgot-password отвечает 200 на ЛЮБОЙ запрос
+// (анти-перечисление email), поэтому authLimiter с skipSuccessfulRequests
+// его фактически не считает — остаётся только общий apiLimiter. Сценарий
+// злоупотребления: почтовый bombing жертвы и выжигание квоты SMTP-канала.
+// Отдельный лимитер БЕЗ skipSuccessfulRequests: каждый запрос (успешный или
+// нет) тратит квоту — это честная цена анти-перечислительного ответа.
+const forgotLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    store: makeRedisStore('forgot'),
+    handler: makeRateLimitHandler('rate_limit_auth')
+});
+
 const suggestLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     max: 5,
@@ -79,4 +94,4 @@ const apiLimiter = rateLimit({
      skip: (req) => req.path === '/health' || req.path === '/csrf'
 });
 
-module.exports = { authLimiter, registerLimiter, suggestLimiter, apiLimiter };
+module.exports = { authLimiter, registerLimiter, forgotLimiter, suggestLimiter, apiLimiter };

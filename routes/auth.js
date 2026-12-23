@@ -3,7 +3,7 @@ const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const db = require('../db');
 const { getLang } = require('../middleware/auth');
-const { authLimiter, registerLimiter } = require('../middleware/rateLimit');
+const { authLimiter, registerLimiter, forgotLimiter } = require('../middleware/rateLimit');
 const { sendMail } = require('../services/mailService');
 const { escHtml } = require('../utils/helpers');
 const { getUserHistory, getUserPvpStats, getUserBotStats, getUserExtendedStats } = require('../services/gameHistory');
@@ -13,16 +13,15 @@ const i18n = require('../public/js/i18n.js');
 const conf = require('../conf');
 const logger = require('../utils/logger');
 const { revokeUserSessions } = require('../middleware/sessionRevocation');
+const { passwordErrorKey } = require('../utils/passwordPolicy');
 
 const router = express.Router();
 
 const usernameRegex = /^(?=.*[a-zA-Zа-яА-ЯёЁ0-9])[a-zA-Zа-яА-ЯёЁ0-9_-]{3,32}$/;
 const emailRegex = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
-const MIN_PASSWORD_LENGTH = 8;
 const AVATAR_MAX_LEN = 8;
 
 function isValidUsername(name) { return usernameRegex.test(name); }
-function isValidPassword(p) { return typeof p === 'string' && p.length >= MIN_PASSWORD_LENGTH; }
 function isValidEmail(e) { return typeof e === 'string' && emailRegex.test(e) && e.length <= 320; }
 
 function sanitizeAvatar(val) {
@@ -40,7 +39,7 @@ function getBaseUrl(req) {
     return `${proto}://${req.hostname}`;
 }
 
-router.post('/forgot-password', authLimiter, (req, res) => {
+router.post('/forgot-password', forgotLimiter, (req, res) => {
     const { email } = req.body;
     if (!isValidEmail(email || '')) return res.json({ success: true });
     db.get('SELECT id, username, language FROM users WHERE email = ?', [email], (err, user) => {
@@ -76,8 +75,9 @@ router.post('/forgot-password', authLimiter, (req, res) => {
 router.post('/reset-password', authLimiter, async (req, res) => {
     const { token, newPassword } = req.body;
     const lang = getLang(req);
-    if (typeof token !== 'string' || !isValidPassword(newPassword)) {
-        return res.status(400).json({ error: i18n.t('password_too_short', lang) });
+    const pwError = passwordErrorKey(newPassword);
+    if (typeof token !== 'string' || pwError) {
+        return res.status(400).json({ error: i18n.t(pwError || 'password_too_short', lang) });
     }
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     // Первый SELECT — быстрый отсев заведомо неверных токенов, НЕ защита:
@@ -119,8 +119,9 @@ router.post('/register', registerLimiter, async (req, res) => {
     if (!isValidUsername(username)) {
         return res.status(400).json({ error: i18n.t('username_invalid', lang) });
     }
-    if (!isValidPassword(password)) {
-        return res.status(400).json({ error: i18n.t('password_too_short', lang) });
+    const pwError = passwordErrorKey(password);
+    if (pwError) {
+        return res.status(400).json({ error: i18n.t(pwError, lang) });
     }
     if (email && !isValidEmail(email)) {
         return res.status(400).json({ error: i18n.t('email_invalid', lang) });
@@ -177,9 +178,19 @@ router.post('/login', authLimiter, (req, res) => {
     if (!username || !password) {
         return res.status(400).json({ error: i18n.t('login_error', lang) });
     }
+    // Аудит 7 (security), P2: тайминговый выравниватель. Для несуществующего
+    // имени bcrypt.compare не вызывался — ответ приходил заметно быстрее
+    // (~bcrypt-раунды), что позволяло перечислять зарегистрированные ники
+    // по времени ответа. Фиктивное сравнение с константным хешом съедает
+    // разницу: и «нет такого юзера», и «неверный пароль» выполняют bcrypt.
+    // Хеш предвычислен для строки 'timing-equalizer-dummy', раунды те же.
+    const DUMMY_BCRYPT_HASH = '$2b$10$oCFhzuQVJqLR8vQj2cWMS.VVZg6w0Et1RP79DFpPeW5jwFYHS23dG';
     db.get('SELECT * FROM users WHERE username = ?', [username], async (err, row) => {
         try {
-            if (err || !row || !(await bcrypt.compare(password, row.password))) {
+            const passwordOk = row
+                ? await bcrypt.compare(password, row.password)
+                : await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+            if (err || !row || !passwordOk) {
                 return res.status(400).json({ error: i18n.t('login_error', lang) });
             }
             req.session.regenerate((rErr) => {
@@ -389,10 +400,10 @@ router.post('/profile', async (req, res) => {
     if (email && !isValidEmail(email)) {
         return res.status(400).json({ error: i18n.t('email_invalid', lang) });
     }
-    if (newPassword && !isValidPassword(newPassword)) {
-        return res.status(400).json({ error: i18n.t('password_too_short', lang) });
+    const pwError = newPassword ? passwordErrorKey(newPassword) : null;
+    if (pwError) {
+        return res.status(400).json({ error: i18n.t(pwError, lang) });
     }
-
     const safeAvatar = sanitizeAvatar(avatar);
     const validGenders = ['male', 'female'];
     const safeGender = validGenders.includes(gender) ? gender : null;

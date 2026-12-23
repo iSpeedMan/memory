@@ -144,6 +144,21 @@ describe('migration gate status', () => {
         expect(migrator.getStatus().state).toBe('ok');
     });
 
+    test('legacy sha1 journal entry upgrades to sha256 (file unchanged)', async () => {
+        // Аудит 7, P2: установки, мигрированные прошлой версией мигратора
+        // (SHA-1), должны проходить прогон БЕЗ «changed on disk» — журнал
+        // тихо апгрейдится на SHA-256, если файл на самом деле не менялся.
+        const crypto = require('crypto');
+        const content = fs.readFileSync(path.join(tmpDir, '001_test_ok.sql'), 'utf8');
+        const sha1Hex = crypto.createHash('sha1').update(content, 'utf8').digest('hex');
+        await run('UPDATE schema_migrations SET checksum = ? WHERE name = ?', [sha1Hex, '001_test_ok.sql']);
+        await migrator.runMigrations(db);
+        expect(migrator.getStatus().state).toBe('ok');
+        expect(migrator.getStatus().appliedCount).toBe(0); // повторного применения нет
+        const row = await get("SELECT checksum FROM schema_migrations WHERE name = '001_test_ok.sql'");
+        expect(row.checksum).toBe(crypto.createHash('sha256').update(content, 'utf8').digest('hex'));
+    });
+
     test('empty migrations directory fails the run', async () => {
         const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'migr-empty-'));
         process.env.MIGRATIONS_DIR = emptyDir;

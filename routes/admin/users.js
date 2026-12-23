@@ -6,6 +6,7 @@ const { isAdmin, getLang } = require('../../middleware/auth');
 const cache = require('../../middleware/apiCache');
 const i18n = require('../../public/js/i18n.js');
 const { revokeUserSessions } = require('../../middleware/sessionRevocation');
+const { passwordErrorKey } = require('../../utils/passwordPolicy');
 
 const router = express.Router();
 
@@ -38,6 +39,13 @@ router.post('/users', isAdmin, async (req, res) => {
     if (!isValidUsername(username)) {
         return res.status(400).json({ error: i18n.t('username_invalid', lang) });
     }
+    // Аудит 7: пароль, созданный админом, подчиняется той же политике, что
+    // и при самостоятельной регистрации — без этого админ мог бы завести
+    // аккаунт с односимвольным паролем в обход единой политики.
+    const pwError = passwordErrorKey(password);
+    if (pwError) {
+        return res.status(400).json({ error: i18n.t(pwError, lang) });
+    }
     try {
         const hash = await bcrypt.hash(password, conf.bcryptRounds);
         db.run('INSERT INTO users (username, password, email, is_admin, avatar) VALUES (?, ?, ?, ?, ?)',
@@ -55,6 +63,12 @@ router.put('/users/:id', isAdmin, async (req, res) => {
     const lang = getLang(req);
     if (!username) return res.status(400).json({ error: i18n.t('please_fill_in_the_required_fields', lang) });
     if (!isValidUsername(username)) return res.status(400).json({ error: i18n.t('username_invalid', lang) });
+    // Аудит 7: административная смена пароля — под той же политикой;
+    // пустой пароль означает «не менять», проверка только при задании.
+    if (password) {
+        const pwError = passwordErrorKey(password);
+        if (pwError) return res.status(400).json({ error: i18n.t(pwError, getLang(req)) });
+    }
     db.get('SELECT is_admin FROM users WHERE id = ?', [id], async (err, row) => {
         if (err || !row) return res.status(404).json({ error: i18n.t('user_not_found', lang) });
         // Нельзя снять админ-права с себя: единственный админ потерял бы доступ к панели

@@ -67,6 +67,16 @@ function queryRow(db, sql, params = []) {
 }
 
 function checksum(text) {
+    // Аудит 7, P2: SHA-256 вместо SHA-1 — контроль целостности истории
+    // схемы на современном хеше. SHA-1 не «взламывается» для этой задачи,
+    // но для нового кода коллизионная стойкость SHA-1 уже не принимается.
+    return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+// Совместимость с журналами прошлой версии мигратора: применённая миграция
+// с записанным SHA-1 считается валидной (файл не менялся), и запись журнала
+// тихо апгрейдится на SHA-256 — см. проверку в runMigrations.
+function legacySha1(text) {
     return crypto.createHash('sha1').update(text, 'utf8').digest('hex');
 }
 
@@ -107,12 +117,24 @@ async function runMigrations(db) {
         // Одиночный блок вместо прежнего if (files.length): после проверок выше
         // каталог гарантированно непустой.
         {
-            // Журнал применённых миграций
+            // Журнал применённых миграций. checksum VARCHAR(64): SHA-256 hex
+            // (64 символа); старые установки получат ALTER ниже (VARCHAR(40)
+            // вмещал только SHA-1).
             await query(db, `CREATE TABLE IF NOT EXISTS schema_migrations (
                 name VARCHAR(128) PRIMARY KEY,
-                checksum VARCHAR(40) NOT NULL,
+                checksum VARCHAR(64) NOT NULL,
                 applied_at BIGINT NOT NULL
             )`);
+            // Идемпотентное расширение колонки на существующих установках:
+            // узкая колонка не вместит новый хеш, и INSERT после апгрейда
+            // упал бы на усечении/ошибке длины.
+            const colInfo = await queryRow(db,
+                "SELECT CHARACTER_MAXIMUM_LENGTH AS len FROM INFORMATION_SCHEMA.COLUMNS " +
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations' AND COLUMN_NAME = 'checksum'");
+            if (colInfo && Number(colInfo.len) < 64) {
+                await query(db, 'ALTER TABLE schema_migrations MODIFY checksum VARCHAR(64) NOT NULL');
+                logger.info('Migrations: schema_migrations.checksum widened to VARCHAR(64) (sha256)');
+            }
             const rows = await new Promise((resolve, reject) => {
                 db.all('SELECT name, checksum FROM schema_migrations', [], (err, r) => err ? reject(err) : resolve(r || []));
             });
@@ -151,13 +173,21 @@ async function runMigrations(db) {
                 }
                 const sum = checksum(content);
                 if (applied.has(file)) {
-                    // Применённые файлы редактировать нельзя: расхождение
-                    // контрольной суммы означает правку/подмену истории схемы.
-                    // Это провал прогона (гейт не пустит сервер), а не
-                    // предупреждение — иначе «исправленная история» прошла бы
-                    // незамеченной.
-                    if (applied.get(file) !== sum) {
-                        throw new Error(`Applied migration file changed on disk: ${file}`);
+                    const recorded = applied.get(file);
+                    if (recorded !== sum) {
+                        // Применённые файлы редактировать нельзя: расхождение
+                        // контрольной суммы означает правку/подмену истории
+                        // схемы. Исключение — журнал прошлой версии мигратора
+                        // (SHA-1): файл не менялся, просто другой алгоритм —
+                        // запись тихо апгрейдится на SHA-256. Расхождение
+                        // с ОБОИМИ хешами — провал прогона (гейт не пустит
+                        // сервер), а не предупреждение.
+                        if (recorded === legacySha1(content)) {
+                            await query(db, 'UPDATE schema_migrations SET checksum = ? WHERE name = ?', [sum, file]);
+                            logger.info({ file }, 'Migrations: checksum upgraded sha1 → sha256');
+                        } else {
+                            throw new Error(`Applied migration file changed on disk: ${file}`);
+                        }
                     }
                     continue;
                 }

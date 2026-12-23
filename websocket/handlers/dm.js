@@ -133,9 +133,19 @@ function setupDmHandlers(socket, session) {
         if (!friendId || isNaN(friendId) || !msgId || !emoji) return;
         checkFriends(session.userId, friendId, (ok) => {
             if (!ok) return;
-            const payload = { msgId, emoji, username: session.username || '', from: session.userId };
-            emitToUser(friendId, 'dmReaction', payload);
-            socket.emit('dmReaction', payload);
+            // Аудит 7 (security), P3: реакция валидна только для сообщения
+            // ИМЕННО этой переписки — иначе модифицированный клиент смог бы
+            // ретранслировать реакцию с произвольным msgId в UI другого чата.
+            db.get(
+                'SELECT 1 FROM direct_messages WHERE id = ? AND ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))',
+                [msgId, session.userId, friendId, friendId, session.userId],
+                (err, row) => {
+                    if (err || !row) return;
+                    const payload = { msgId, emoji, username: session.username || '', from: session.userId };
+                    emitToUser(friendId, 'dmReaction', payload);
+                    socket.emit('dmReaction', payload);
+                }
+            );
         });
     });
 

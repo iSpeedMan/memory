@@ -36,7 +36,11 @@ router.get('/stats', isAdmin, cache.middleware('admin:stats', conf.cache.adminSt
     });
 });
 
-router.get('/server-info', (req, res) => {
+// Аудит 7 (security), P2: GET под /api/admin требует роли, как остальные
+// админ-эндпоинты. Данные (баннер) публичные и идут всем по WS, но
+// админ-пространство путей не должно иметь открытых GET — сканеры и
+// перечисления не должны видеть «живой» админ-эндпоинт без роли.
+router.get('/server-info', isAdmin, (req, res) => {
     db.all('SELECT `key`, value FROM server_settings WHERE `key` IN (?, ?)', ['server_info', 'server_info_ts'], (err, rows) => {
         const map = {};
         (rows || []).forEach(r => { map[r.key] = r.value; });
