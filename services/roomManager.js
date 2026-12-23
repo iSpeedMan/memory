@@ -1,4 +1,5 @@
 const { cleanRoomData } = require('../utils/helpers');
+const logger = require('../utils/logger');
 
 const rooms = {};
 let roomsListCache = { data: null, dirty: true };
@@ -29,7 +30,29 @@ function getRoom(roomId) {
     return rooms[roomId];
 }
 
+/**
+ * Аудит 6, P2: пока durable-журнал финишей в деградации (диск не принимает
+ * записи или журнал не прочитан при старте), новые матчи запрещены — результат
+ * такого матча при краше процесса до восстановления БД не пережил бы ничего:
+ * ни журнал (диск сломан), ни память процесса. Уже идущие матчи продолжаются:
+ * их финиши доставляются активными ретраями в БД.
+ * Возвращает строку-причину или null, если создание разрешено.
+ */
+function matchCreationBlockedReason() {
+    // Ленивый require: finishJournal тянет слои БД (gameHistory/outboxService),
+    // а gameLogic требует roomManager — на верхнем уровне было бы зацикливание.
+    const journal = require('./finishJournal');
+    return journal.status().degraded ? 'finish_journal_degraded' : null;
+}
+
 function createRoom(roomId, roomData) {
+    // Единая точка создания матчей (ручная комната, бот, реванш) — здесь
+    // авторитетный гейт деградации журнала; хендлеры проверяют его же раньше,
+    // чтобы не тратить кулдауны и слоты на обречённую попытку.
+    if (matchCreationBlockedReason()) {
+        logger.warn({ roomId }, 'roomManager: match creation blocked — finish journal degraded');
+        return null;
+    }
     rooms[roomId] = roomData;
     markRoomsDirty();
     return rooms[roomId];
@@ -82,6 +105,7 @@ module.exports = {
     broadcastRoomsList,
     getRoom,
     createRoom,
+    matchCreationBlockedReason,
     deleteRoom,
     getAllRooms,
     cleanupOldRooms

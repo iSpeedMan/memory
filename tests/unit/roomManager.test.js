@@ -4,6 +4,12 @@ const {
     cleanupOldRooms, markRoomsDirty, roomsListCache
 } = require('../../services/roomManager');
 
+// Аудит 6, P2: гейт создания матчей смотрит в durable-журнал — мокаем его,
+// чтобы не тянуть реальные слои БД и управлять состоянием деградации.
+jest.mock('../../services/finishJournal', () => ({
+    status: jest.fn(() => ({ degraded: false, fileBroken: false, recoverFailed: false }))
+}));
+
 function makeRoom(overrides = {}) {
     return {
         id: 'r1',
@@ -151,5 +157,31 @@ describe('markRoomsDirty', () => {
         roomsListCache.dirty = false;
         markRoomsDirty();
         expect(roomsListCache.dirty).toBe(true);
+    });
+});
+
+// ──────────────────── гейт durable-журнала (аудит 6, P2) ─────────────────────
+
+describe('createRoom: блокировка новых матчей при деградации журнала', () => {
+    const finishJournal = require('../../services/finishJournal');
+    const { matchCreationBlockedReason } = require('../../services/roomManager');
+
+    afterEach(() => finishJournal.status.mockReset());
+
+    test('degraded → createRoom возвращает null и комнату не создаёт', () => {
+        finishJournal.status.mockReturnValue({ degraded: true, fileBroken: true, recoverFailed: false });
+        expect(createRoom('blocked', makeRoom({ id: 'blocked' }))).toBeNull();
+        expect(getRoom('blocked')).toBeUndefined();
+    });
+
+    test('matchCreationBlockedReason: причина при деградации, null в норме', () => {
+        finishJournal.status.mockReturnValue({ degraded: true, fileBroken: false, recoverFailed: true });
+        expect(matchCreationBlockedReason()).toBe('finish_journal_degraded');
+
+        finishJournal.status.mockReturnValue({ degraded: false, fileBroken: false, recoverFailed: false });
+        expect(matchCreationBlockedReason()).toBeNull();
+        // Регрессия гейта: в норме создание работает как раньше
+        expect(createRoom('ok', makeRoom({ id: 'ok' }))).toBeDefined();
+        expect(getRoom('ok')).toBeDefined();
     });
 });

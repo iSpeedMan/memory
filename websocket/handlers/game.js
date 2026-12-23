@@ -93,11 +93,16 @@ function handleUseHint(io, socket) {
 }
 
 async function startRematchGame(io, rd) {
-    const { createRoom, markRoomsDirty, broadcastRoomsList } = require('../../services/roomManager');
+    const { createRoom, markRoomsDirty, broadcastRoomsList, matchCreationBlockedReason } = require('../../services/roomManager');
     const { generateRoomId, generateDeck, pickUnicodeEmojis, getCategoryEmojis, getPlayerStats } = require('../state/roomState');
     const { cleanRoomData } = require('../../utils/helpers');
     const hintSettingsSvc = require('../../services/hintSettings');
     const friendNotifier = require('../../services/friendNotifier');
+
+    // Аудит 6, P2: деградация durable-журнала — реванш не создаётся. Исключение
+    // уходит в существующий catch в requestRematch и доезжает до обоих игроков
+    // как rematchError; тяжёлую работу (БД, генерация колоды) не начинаем.
+    if (matchCreationBlockedReason()) throw new Error('finish journal degraded — match creation blocked');
 
     const { p1Id, p2Id, p1Name, p2Name, p1Avatar, p2Avatar, category, gridSize } = rd;
     const newRoomId = generateRoomId('room');

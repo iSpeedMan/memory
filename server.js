@@ -30,6 +30,13 @@ async function startServer() {
         logger.fatal('[Redis] SOCKETIO_REDIS_REQUIRED=true, but Redis is not available — refusing to start');
         process.exit(1);
     }
+    // Аудит 6, P2: комбинация «основной Redis опционален, adapter обязателен»
+    // допустима, но /ready в ней всё равно требует живой Redis (adapter и
+    // store живут на одних клиентах, см. app.js) — предупреждаем администратора
+    // о фактической семантике его конфигурации.
+    if (!conf.redis.required && conf.socketio.redisRequired) {
+        logger.warn('[Redis] REDIS_REQUIRED=false with SOCKETIO_REDIS_REQUIRED=true: /ready requires a live Redis anyway');
+    }
     await db.waitForReady();
     // Миграции — обязательный этап старта: не открываем порт с базой, не
     // дошедшей до актуальной версии (иначе часть API отвечает ошибками

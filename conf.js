@@ -74,6 +74,9 @@ if (isProduction && redisRequired && !env.REDIS_URL) {
 // ходят между инстансами, хотя основной Redis-клиент может быть здоров.
 // По умолчанию требование наследует redisRequired (несколько инстансов без
 // Redis невозможны); явный SOCKETIO_REDIS_REQUIRED=true|false переопределяет.
+// Аудит 6, P2: комбинация REDIS_REQUIRED=false + SOCKETIO_REDIS_REQUIRED=true
+// допустима, но /ready в ней требует живой Redis — adapter и сессионный store
+// живут на одних клиентах (warn в server.js, формула в app.js).
 const socketioRedisRequired = env.SOCKETIO_REDIS_REQUIRED === 'true' ||
     (env.SOCKETIO_REDIS_REQUIRED !== 'false' && redisRequired);
 let sessionSecret = env.SESSION_SECRET;

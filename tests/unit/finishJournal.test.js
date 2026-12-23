@@ -204,4 +204,35 @@ describe('finishJournal: деградация durable-гарантий (ауди
         expect(st.degraded).toBe(true);
         fs.rmSync(journalFile, { force: true, recursive: true });
     });
+
+    // Аудит 6, P2: двойной отказ — диск не принимает запись И БД недоступна.
+    // Журнал честно сообщает о деградации, попытки в БД продолжаются, но
+    // payload живёт только в памяти: краш процесса до восстановления БД
+    // потеряет результат. Это документированная граница гарантии — её
+    // отслеживает /ready (503), а создание новых матчей блокируется
+    // (см. roomManager.matchCreationBlockedReason).
+    test('двойной отказ (диск+БД): payload только в памяти, degraded, колбэк получает ошибку', async () => {
+        // Предыдущий тест оставил recoverFailed=true — начинаем с чистого
+        // состояния, чтобы деградация в этом тесте была именно от сбоя записи
+        finishJournal._forceStateForTest({ fileBroken: false, recoverFailed: false });
+        fs.rmSync(journalFile, { force: true, recursive: true });
+        fs.mkdirSync(journalFile); // каталог вместо файла → EISDIR при записи
+        addGameResult.mockImplementation((data, cb) => cb(new Error('db down'))); // БД тоже недоступна
+        const onDone = jest.fn();
+
+        finishJournal.defer(PAYLOAD(), onDone);
+        await sleep(150); // паузы 20 мс + 40 мс — две попытки, колбэк с ошибкой
+
+        const st = finishJournal.status();
+        expect(st.degraded).toBe(true);
+        // На диске ничего нет: после краша процесса результат восстановить
+        // нечем — границу гарантии показывает /ready и гейт новых матчей
+        expect(readLines()).toHaveLength(0);
+        expect(finishJournal.pendingCount()).toBe(1); // жив только в памяти
+        expect(onDone).toHaveBeenCalledTimes(1);
+        expect(onDone.mock.calls[0][0]).toBeInstanceOf(Error);
+        expect(onDone.mock.calls[0][1]).toBeNull();
+
+        fs.rmSync(journalFile, { force: true, recursive: true });
+    });
 });

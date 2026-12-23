@@ -187,9 +187,16 @@ app.get('/ready', (req, res) => {
     // Аудит 5, P2: проверка adapter СТРОГАЯ (=== true) — «не настраивался»
     // (null) при обязательном adapter не является готовностью.
     const migrations = migrator.getStatus();
-    const redisReady = !conf.redis.required || redis.isAvailable;
+    // Аудит 6, P2: SOCKETIO_REDIS_REQUIRED=true делает Redis обязательным и для
+    // readiness. Adapter и сессионный store живут на одних Redis-клиентах, поэтому
+    // комбинация REDIS_REQUIRED=false + SOCKETIO_REDIS_REQUIRED=true («основной
+    // publisher потерян, subscriber ещё жив») не должна давать 200: без живого
+    // Redis адаптер фактически не работает.
+    const redisRequired = conf.redis.required || conf.socketio.redisRequired;
+    const redisReady = !redisRequired || redis.isAvailable;
     const adapterState = require('./websocket/adapterState').isReady();
-    const adapterReady = !conf.socketio.redisRequired || adapterState === true;
+    const adapterReady = !conf.socketio.redisRequired ||
+        (adapterState === true && redis.isAvailable);
     // Аудит 5, P1/P2: сбой чтения журнала при старте или записи при работе —
     // гарантия сохранности результатов ослаблена; мониторинг обязан видеть
     // это по 503, а не узнавать из разбора логов.
@@ -201,7 +208,7 @@ app.get('/ready', (req, res) => {
         migrations: migrations.state,
         redis: redis.isAvailable
             ? 'connected'
-            : (conf.redis.required ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')),
+            : (redisRequired ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')),
         redis_adapter: adapterState === null ? 'disabled' : (adapterState ? 'ok' : 'down'),
         finish_journal: journal.degraded ? 'degraded' : 'ok'
     });

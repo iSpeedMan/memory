@@ -19,8 +19,11 @@ const REDIS_CACHE_TTL = 86400; // 24 часа
  * сырой идентификатор сессии не светится в именах комнат.
  */
 function sessionRoom(sessionId) {
+    // Полный SHA-256 (аудит 6, P3): срез 16 символов (64 бита) оставлял
+    // теоретические коллизии имён комнат при очень большом числе сессий.
+    // Полный хеш исключает вопрос, не удорожая сравнение строк.
     const hash = hashSessionId(sessionId);
-    return hash ? `sess_${hash.slice(0, 16)}` : null;
+    return hash ? `sess_${hash}` : null;
 }
 
 function setIo(io) { _io = io; }

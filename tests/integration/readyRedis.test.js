@@ -105,6 +105,26 @@ describe('GET /ready — Socket.IO Redis adapter', () => {
         adapterState.setReady(true); // вернуть рабочее состояние для других тестов
     });
 
+    test('аудит 6, P2: required=false + socketio=true, Redis потерян → 503, даже если adapter был инициализирован', async () => {
+        // Сценарий аудита: основной publisher потерян, subscriber ещё жив
+        // (adapterState остаётся true), REDIS_REQUIRED=false — старая формула
+        // давала 200. Adapter и store живут на одних клиентах: живой Redis
+        // обязателен для readiness независимо от того, каким флагом он
+        // «обязателен».
+        conf.redis.required = false;
+        conf.socketio.redisRequired = true;
+        redis._client = null;
+        redis._available = false;
+        adapterState.setReady(true);
+
+        const res = await request(app).get('/ready');
+        expect(res.status).toBe(503);
+        expect(res.body.redis).toBe('down (required)');
+        // Поле отражает результат ИНИЦИАЛИЗАЦИИ adapter, а не живость Redis —
+        // общую картину показывает итоговый статус 503
+        expect(res.body.redis_adapter).toBe('ok');
+    });
+
     test('required=false: провал adapter не отменяет готовность одиночного инстанса', async () => {
         conf.redis.required = false;
         conf.socketio.redisRequired = false;

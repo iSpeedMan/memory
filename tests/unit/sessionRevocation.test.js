@@ -208,7 +208,7 @@ describe('disconnectSession закрывает сессию распределё
 
     test('имя комнаты сессии — производный хеш, сырой sessionId не светится', () => {
         const room = sessionRoom('sess_A');
-        expect(room).toBe('sess_' + crypto.createHash('sha256').update('sess_A').digest('hex').slice(0, 16));
+        expect(room).toBe('sess_' + crypto.createHash('sha256').update('sess_A').digest('hex'));
         expect(room).not.toContain('sess_A');
         expect(sessionRoom(null)).toBeNull();
     });

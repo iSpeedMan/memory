@@ -1,7 +1,7 @@
 const { getLang } = require('../../middleware/auth');
 const i18n = require('../../public/js/i18n.js');
 const { cleanRoomData } = require('../../utils/helpers');
-const { createRoom, markRoomsDirty, broadcastRoomsList } = require('../../services/roomManager');
+const { createRoom, markRoomsDirty, broadcastRoomsList, matchCreationBlockedReason } = require('../../services/roomManager');
 const botTracker = require('../../services/botTracker');
 const { areFriends } = require('../../services/friendsService');
 const friendNotifier = require('../../services/friendNotifier');
@@ -33,6 +33,10 @@ function handleCreateRoom(io, socket) {
         const userId = session.userId;
         const { getAllRooms } = require('../../services/roomManager');
         if (Object.keys(getAllRooms()).length >= MAX_ROOMS) return;
+        // Аудит 6, P2: деградация durable-журнала запрещает новые матчи —
+        // до кулдауна (не тратим лимит на обречённую попытку). Молча, как и
+        // лимит комнат: клиент остаётся в лобби.
+        if (matchCreationBlockedReason()) return;
         // Кулдаун в Redis — действует для всех инстансов приложения.
         if (!(await hit('createRoom', String(userId), CREATE_ROOM_COOLDOWN_MS, 1))) return;
         if (isUserInAnyRoom(userId)) return;
@@ -61,7 +65,9 @@ function handleCreateRoom(io, socket) {
             if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
             getPlayerGameCosmetics(userId, (_, cosmetics) => {
                 applyGameCosmetics(newRoom.players[0], cosmetics);
-                createRoom(roomId, newRoom);
+                // Аудит 6, P2: авторитетный гейт в createRoom (дублирующая
+                // защита после ранней проверки хендлера)
+                if (!createRoom(roomId, newRoom)) return;
                 socket.join(roomId);
                 socket.emit('roomCreated', cleanRoomData(newRoom));
                 broadcastRoomsList(io);
@@ -106,6 +112,9 @@ function handleCreateBotRoom(io, socket) {
             }
             if (isUserInAnyRoom(userId)) return releaseLock();
 
+            // Аудит 6, P2: гейт деградации журнала — ДО траты bot-слота
+            if (matchCreationBlockedReason()) return releaseLock();
+
             const difficulty = VALID_DIFFICULTIES.includes(data.difficulty) ? data.difficulty : 'medium';
             const safeCategory = (data.category || 'animals').toString().substring(0, 30).trim();
             const gridSize = VALID_GRID_SIZES.includes(Number(data.gridSize)) ? Number(data.gridSize) : 6;
@@ -131,9 +140,10 @@ function handleCreateBotRoom(io, socket) {
                     turnIndex: Math.floor(Math.random() * 2), cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
                 };
                 if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
+                // Аудит 6, P2: сначала гейт, затем тратим bot-слот и флаг «в игре»
+                if (!createRoom(roomId, newRoom)) return releaseLock();
                 botTracker.markCreated(userId);
                 friendNotifier.setUserInGame(userId, true);
-                createRoom(roomId, newRoom);
                 socket.join(roomId);
                 socket.leave('lobby');
                 broadcastRoomsList(io);

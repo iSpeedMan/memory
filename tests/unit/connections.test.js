@@ -110,7 +110,7 @@ describe('онлайн-состояние: счётчики и точечная 
 describe('комнаты сессий', () => {
     test('sessionRoom — производный хеш без сырого sessionId', () => {
         const room = sessionRoom('sess_Q');
-        expect(room).toBe('sess_' + crypto.createHash('sha256').update('sess_Q').digest('hex').slice(0, 16));
+        expect(room).toBe('sess_' + crypto.createHash('sha256').update('sess_Q').digest('hex'));
         expect(room).not.toContain('sess_Q');
         expect(sessionRoom(null)).toBeNull();
     });
