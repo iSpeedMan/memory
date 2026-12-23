@@ -149,7 +149,17 @@ const sessionMiddleware = session({
         maxAge: 1000 * 60 * 60 * 24
     }
 });
-app.use(sessionMiddleware);
+app.use((req, res, next) => {
+    // Drill 2F (аудит 5): ошибки session-store (Redis лежит, живой, но
+    // read-only после failover, таймауты) роняют запрос ещё ДО маршрутов.
+    // Это деградация инфраструктуры (503, ретрай уместен), а не баг
+    // приложения (500). Обёртка помечает источник ошибки: сам express-session
+    // не различает «store недоступен» и прочие сбои.
+    sessionMiddleware(req, res, (err) => {
+        if (err) err.isSessionStoreFailure = true;
+        next(err);
+    });
+});
 
 // Отзыв сессий: сброс/смена пароля инкрементирует users.sess_ver,
 // сессии со старой версией уничтожаются с 401 (см. middleware/sessionRevocation).
@@ -173,15 +183,18 @@ app.get('/ready', (req, res) => {
     // Ready = базовая схема на месте И версии миграций применены целиком,
     // И (при обязательном Redis) Redis доступен, И (при SOCKETIO_REDIS_REQUIRED,
     // по умолчанию наследующем REDIS_REQUIRED) инициализировался Socket.IO
-    // Redis-adapter (аудит 4/5): без adapter события не ходят между
-    // инстансами, хотя основной Redis-клиент здоров — это деградация,
-    // которую мониторинг обязан видеть по 503. Если adapter не обязателен,
-    // его провал готовности не отменяет (одиночный инстанс работает).
+    // Redis-adapter, И durable-журнал финишей не в состоянии деградации.
+    // Аудит 5, P2: проверка adapter СТРОГАЯ (=== true) — «не настраивался»
+    // (null) при обязательном adapter не является готовностью.
     const migrations = migrator.getStatus();
     const redisReady = !conf.redis.required || redis.isAvailable;
     const adapterState = require('./websocket/adapterState').isReady();
-    const adapterReady = !conf.socketio.redisRequired || adapterState !== false;
-    const ready = db.isReady === true && migrations.state === 'ok' && redisReady && adapterReady;
+    const adapterReady = !conf.socketio.redisRequired || adapterState === true;
+    // Аудит 5, P1/P2: сбой чтения журнала при старте или записи при работе —
+    // гарантия сохранности результатов ослаблена; мониторинг обязан видеть
+    // это по 503, а не узнавать из разбора логов.
+    const journal = require('./services/finishJournal').status();
+    const ready = db.isReady === true && migrations.state === 'ok' && redisReady && adapterReady && !journal.degraded;
     res.status(ready ? 200 : 503).json({
         status: ready ? 'ready' : 'not_ready',
         database: db.isReady ? 'ready' : 'initializing',
@@ -189,7 +202,8 @@ app.get('/ready', (req, res) => {
         redis: redis.isAvailable
             ? 'connected'
             : (conf.redis.required ? 'down (required)' : (redis.isEnabled ? 'degraded (fallback active)' : 'disabled')),
-        redis_adapter: adapterState === null ? 'disabled' : (adapterState ? 'ok' : 'down')
+        redis_adapter: adapterState === null ? 'disabled' : (adapterState ? 'ok' : 'down'),
+        finish_journal: journal.degraded ? 'degraded' : 'ok'
     });
 });
 
@@ -279,11 +293,14 @@ function errorHandler(err, req, res, next) {
     let status = err.status || err.statusCode || 500;
     // Drill 2 (аудит 5): недоступный Redis роняет запрос ещё в middleware
     // express-session (ошибка чтения сессии) — до маршрутов дело не доходит.
-    // Это временная неготовность инфраструктуры, а не баг: клиенту и
-    // монитору нужен 503 (ретрай), а не общий 500. Маркер — запрос с
-    // session-cookie при недоступном Redis.
-    if (status >= 500 && !redis.isAvailable &&
-        req.headers && String(req.headers.cookie || '').includes('connect.sid=')) {
+    // Drill 2F: то же верно для живого, но read-only Redis (например, мастер
+    // после failover в режиме replica): redis.isAvailable=true, а записи
+    // store падают. Оба случая — временная неготовность инфраструктуры:
+    // клиенту и монитору нужен 503 (ретрай), а не общий 500. Маркер
+    // isSessionStoreFailure ставит обёртка session-middleware в app.js.
+    if (status >= 500 && (err.isSessionStoreFailure ||
+        (!redis.isAvailable &&
+            req.headers && String(req.headers.cookie || '').includes('connect.sid=')))) {
         status = 503;
     }
     logger.error({ err, reqId: req.id, method: req.method, url: req.url }, 'Unhandled request error');

@@ -90,6 +90,21 @@ describe('GET /ready — Socket.IO Redis adapter', () => {
         expect(res.body.redis_adapter).toBe('ok');
     });
 
+    test('socketio required=true, adapter вообще не настраивался (null) → 503 (аудит 5, P2)', async () => {
+        // Строгая проверка: null («не настраивался») при обязательном adapter —
+        // НЕ готовность; раньше null !== false пропускало этот кейс
+        conf.redis.required = false;
+        conf.socketio.redisRequired = true;
+        redis._client = null;
+        redis._available = false;
+        adapterState._resetForTest();
+
+        const res = await request(app).get('/ready');
+        expect(res.status).toBe(503);
+        expect(res.body.redis_adapter).toBe('disabled');
+        adapterState.setReady(true); // вернуть рабочее состояние для других тестов
+    });
+
     test('required=false: провал adapter не отменяет готовность одиночного инстанса', async () => {
         conf.redis.required = false;
         conf.socketio.redisRequired = false;
@@ -97,5 +112,38 @@ describe('GET /ready — Socket.IO Redis adapter', () => {
         const res = await request(app).get('/ready');
         expect(res.status).toBe(200);
         expect(res.body.redis_adapter).toBe('down');
+    });
+});
+
+// Durable-журнал финишей (аудит 5, P1/P2): degraded-состояние (сбой чтения
+// при старте или записи при работе) означает ослабленную гарантию
+// сохранности результатов — /ready обязан показывать 503, а не 200
+describe('GET /ready — durable-журнал финишей', () => {
+    const finishJournal = require('../../services/finishJournal');
+
+    afterEach(() => {
+        finishJournal._forceStateForTest({ fileBroken: false, recoverFailed: false });
+    });
+
+    test('журнал в состоянии degraded → 503 с finish_journal: degraded', async () => {
+        conf.redis.required = false;
+        conf.socketio.redisRequired = false;
+        adapterState.setReady(true);
+
+        finishJournal._forceStateForTest({ fileBroken: true, recoverFailed: false });
+        const degraded = await request(app).get('/ready');
+        expect(degraded.status).toBe(503);
+        expect(degraded.body.finish_journal).toBe('degraded');
+
+        // recoverFailed (ошибка чтения при старте) — тот же гейт
+        finishJournal._forceStateForTest({ fileBroken: false, recoverFailed: true });
+        const stuck = await request(app).get('/ready');
+        expect(stuck.status).toBe(503);
+        expect(stuck.body.finish_journal).toBe('degraded');
+
+        finishJournal._forceStateForTest({ fileBroken: false, recoverFailed: false });
+        const ok = await request(app).get('/ready');
+        expect(ok.status).toBe(200);
+        expect(ok.body.finish_journal).toBe('ok');
     });
 });

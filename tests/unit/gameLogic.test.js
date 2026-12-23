@@ -107,39 +107,32 @@ describe('finishGame: повторная запись результата пр�
         addGameResult.mockReset();
     });
 
-    test('вторая попытка после сбоя доходит до коммита: gameOver, событие outbox, kick', async () => {
-        addGameResult.mockImplementation((data, cb) => {
-            if (addGameResult.mock.calls.length === 1) return cb(new Error('db down'));
-            cb(null, { coins: [], streaks: {} });
-        });
+    test('финиш уходит в durable-журнал: payload с finishKey и outbox-событием', async () => {
         const io = makeIo();
 
         finishGame(io, makeRoom('retry-room'), 'retry-room');
-        await sleep(400); // +300 мс — момент второй попытки
+        await sleep(30);
 
-        expect(addGameResult).toHaveBeenCalledTimes(2);
-        await sleep(200); // даём колбэку успешной попытки исполниться
-
-        const gameOver = io.emissions.find(e => e[1] === 'gameOver');
-        expect(gameOver[0]).toBe('retry-room');
-        // Побочные эффекты (квесты/достижения) ушли событием в транзакции
-        // финиша; воркер запущен мгновенным толчком (аудит 3, P2-4)
-        expect(outboxService.kick).toHaveBeenCalledTimes(1);
-        const successPayload = addGameResult.mock.calls[1][0];
-        expect(successPayload.outboxEvents).toHaveLength(1);
-        // Exactly-once ключ (аудит 4, P1): один на все попытки и журнал
-        expect(successPayload.finishKey)
+        // Аудит 5, P1: запись матча целиком ведёт журнал — payload попадает
+        // на диск (fsync) ДО первой попытки БД; gameLogic БД не зовёт
+        expect(finishJournal.defer).toHaveBeenCalledTimes(1);
+        expect(addGameResult).not.toHaveBeenCalled();
+        const payload = finishJournal.defer.mock.calls[0][0];
+        // Exactly-once ключ (аудит 4, P1): один на журнал и все попытки
+        expect(payload.finishKey)
             .toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-        expect(addGameResult.mock.calls[0][0].finishKey).toBe(successPayload.finishKey);
-        expect(successPayload.outboxEvents[0]).toEqual({
+        // Побочные эффекты (квесты/достижения) едут в payload финиша
+        expect(payload.outboxEvents).toHaveLength(1);
+        expect(payload.outboxEvents[0]).toEqual({
             userId: 11,
             quest: { isWinner: true, maxCombo: 0 },
             check: expect.objectContaining({ isBotGame: true, isWinner: true, myScore: 5, oppScore: 2 })
         });
     });
 
-    test('устойчивый сбой: 3 попытки, финиш отложен в журнал, комната живёт до записи', async () => {
-        addGameResult.mockImplementation((data, cb) => cb(new Error('db down')));
+    test('устойчивый сбой записи: экран без дельт, затем отложенный успех доводит дельты и очистку', () => {
+        let cbFinish;
+        finishJournal.defer.mockImplementation((data, cb) => { cbFinish = cb; });
         const io = makeIo();
         // PvP: у отложенного успеха есть дельты Elo/серии, которые должны
         // доехать до экрана после фактической записи
@@ -153,25 +146,22 @@ describe('finishGame: повторная запись результата пр�
         };
 
         finishGame(io, room, 'dead-room');
-        await sleep(1500); // попытки: сразу, +300, +1000 → всего 3
 
-        expect(addGameResult).toHaveBeenCalledTimes(3);
-        // Игроки видят итоговый экран (без дельт) ровно один раз
+        expect(finishJournal.defer).toHaveBeenCalledTimes(1);
+        expect(addGameResult).not.toHaveBeenCalled();
+        expect(deleteRoom).not.toHaveBeenCalled();
+
+        // Журнал после второй неудачной попытки уведомляет о сбое:
+        // итоговый экран без дельт, комната живёт (финиш не потерян)
+        cbFinish(new Error('db down'), null);
         const gameOvers = io.emissions.filter(e => e[1] === 'gameOver');
         expect(gameOvers).toHaveLength(1);
-        // Аудит 4, P1: комната НЕ удаляется и финиш не потерян — журнал
-        // продолжает попытки (payload уже на диске)
-        expect(deleteRoom).not.toHaveBeenCalled();
-        expect(finishJournal.defer).toHaveBeenCalledTimes(1);
-        expect(finishJournal.defer.mock.calls[0][0].finishKey)
-            .toBe(addGameResult.mock.calls[0][0].finishKey);
         expect(room.finishing).toBe(true);
         expect(outboxService.kick).not.toHaveBeenCalled();
 
         // Отложенный успех: журнал довёл запись — экран обновляется
         // настоящими дельтами, комната очищается
-        const onDone = finishJournal.defer.mock.calls[0][1];
-        onDone(null, {
+        cbFinish(null, {
             coins: [{ userId: 11, balance: 130, delta: 30, reason: 'win' }],
             streaks: { 11: 2 }, ratings: [{ userId: 11, delta: 24 }]
         });
@@ -186,7 +176,6 @@ describe('finishGame: повторная запись результата пр�
     });
 
     test('PvP-финиш публикует события обоих игроков и общий finishKey', () => {
-        addGameResult.mockImplementation((data, cb) => cb(null, { coins: [], streaks: {} }));
         const io = makeIo();
         const room = {
             roomId: 'pvp-room', category: 'cats', gridSize: 6, isBotMatch: false,
@@ -200,7 +189,7 @@ describe('finishGame: повторная запись результата пр�
 
         finishGame(io, room, 'pvp-room');
 
-        const payload = addGameResult.mock.calls[0][0];
+        const payload = finishJournal.defer.mock.calls[0][0];
         expect(payload.finishKey).toMatch(/^[0-9a-f-]{36}$/);
         expect(payload.outboxEvents).toHaveLength(2);
         expect(payload.outboxEvents[0].userId).toBe(21);

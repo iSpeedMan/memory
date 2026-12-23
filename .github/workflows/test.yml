@@ -1,0 +1,54 @@
+# CI Metro Memory (аудит 5): тесты прогоняются автоматически на каждый push
+# в main и на pull request. Живой MariaDB нужен тестам: globalSetup создаёт
+# memorydb_test и накатывает миграции, послеEnv чистит таблицы между файлами.
+# Redis в тестах не нужен: testEnv.js принудительно выключает его (REDIS_URL=''
+# → сессии на MemoryStore), интеграционные кейсы Redis работают на моках
+# состояния redis-менеджера.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: '3306'
+      MYSQL_USER: root
+      MYSQL_PASSWORD: root
+      MYSQL_DATABASE: memorydb_test
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests (jest, live MariaDB)
+        run: npm test
+
+      # Информативный сигнал по уязвимостям прод-зависимостей; не блокирующий:
+      # решение по каждому advisory — осознанный апгрейд, а не красный CI
+      - name: npm audit (production deps, non-blocking)
+        run: npm run audit:security
+        continue-on-error: true

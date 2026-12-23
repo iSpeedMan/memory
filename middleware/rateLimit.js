@@ -8,7 +8,16 @@ function makeRedisStore(prefix) {
     try {
         const { RedisStore } = require('rate-limit-redis');
         return new RedisStore({
-            sendCommand: (...args) => redis.client.sendCommand(args),
+            // Drill 2F (аудит 5): при деградации Redis (лежит, или жив, но
+            // read-only после failover) Lua-скрипт инкремента лимитера падает,
+            // и без маркировки запрос доходит до error-handler как общий 500.
+            // Помечаем источник ошибки: error-handler отдаст 503 — временная
+            // неготовность инфраструктуры, ретрай уместен (fail-closed, как и
+            // для сессий; лимит при этом НЕ обходится — запрос не обслужён).
+            sendCommand: (...args) => redis.client.sendCommand(args).catch((err) => {
+                err.isSessionStoreFailure = true;
+                throw err;
+            }),
             prefix: `metro:rl:${prefix}:`
         });
     } catch (err) {

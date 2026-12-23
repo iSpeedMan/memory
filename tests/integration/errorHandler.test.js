@@ -61,4 +61,26 @@ describe('глобальный обработчик ошибок: недосту
         expect(res.status).toBe(400);
         expect(res.body.error).toBe('bad request');
     });
+
+    // Drill 2F (аудит 5): живой, но read-only Redis (мастер после failover).
+    // redis.isAvailable=true — старая эвристика по cookie не срабатывала,
+    // клиент получал общий 500. Ошибка store, помеченная обёрткой
+    // session-middleware, обязана давать 503 независимо от состояния redis.
+    test('store-ошибка с маркером isSessionStoreFailure → 503 даже при живом redis', async () => {
+        redis._available = true;
+        redis._client = {};
+        const probe = express();
+        probe.get('/api/_drill-readonly', (req, res, next) => {
+            const err = new Error("READONLY You can't write against a read only replica.");
+            err.isSessionStoreFailure = true; // ставит обёртка session-middleware
+            next(err);
+        });
+        probe.use(errorHandler);
+        const res = await request(probe).get('/api/_drill-readonly')
+            .set('Cookie', 'connect.sid=s%3Adrill-test-sid');
+        expect(res.status).toBe(503);
+        expect(res.body.error).toBeTruthy();
+        // Маркер не утекает в тело ответа
+        expect(JSON.stringify(res.body)).not.toMatch(/isSessionStoreFailure/);
+    });
 });

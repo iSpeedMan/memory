@@ -22,6 +22,14 @@ async function startServer() {
         logger.fatal('[Redis] REDIS_REQUIRED=true, but Redis is not available — refusing to start');
         process.exit(1);
     }
+    // Аудит 5, P2: SOCKETIO_REDIS_REQUIRED=true при недоступном Redis —
+    // невыполнимая конфигурация: adapter настроить не на чем (даже при
+    // REDIS_REQUIRED=false). Отказ старта вместо «готового» сервера, у
+    // которого обязательный adapter фактически отсутствует.
+    if (conf.socketio.redisRequired && !redis.isAvailable) {
+        logger.fatal('[Redis] SOCKETIO_REDIS_REQUIRED=true, but Redis is not available — refusing to start');
+        process.exit(1);
+    }
     await db.waitForReady();
     // Миграции — обязательный этап старта: не открываем порт с базой, не
     // дошедшей до актуальной версии (иначе часть API отвечает ошибками
@@ -53,6 +61,26 @@ async function startServer() {
             const { createAdapter } = require('@socket.io/redis-adapter');
             _ioSubClient = redis.client.duplicate();
             await _ioSubClient.connect();
+            // Аудит 5, P2: состояние adapter отслеживается и ПОСЛЕ старта.
+            // Подписчик — отдельный клиент Redis: он может потерять соединение
+            // при здоровом основном клиенте, и без этих обработчиков /ready
+            // продолжал бы показывать «ok» при неработающей рассылке событий
+            // между инстансами.
+            _ioSubClient.on('error', (err) => {
+                logger.warn({ err }, '[Redis] Socket.IO subscriber error — adapter degraded');
+                adapterState.setReady(false);
+            });
+            _ioSubClient.on('end', () => {
+                logger.warn('[Redis] Socket.IO subscriber connection ended — adapter degraded');
+                adapterState.setReady(false);
+            });
+            _ioSubClient.on('reconnecting', () => {
+                logger.info('[Redis] Socket.IO subscriber reconnecting...');
+            });
+            _ioSubClient.on('ready', () => {
+                logger.info('[Redis] Socket.IO subscriber (re)connected — adapter ok');
+                adapterState.setReady(true);
+            });
             io.adapter(createAdapter(redis.client, _ioSubClient));
             adapterState.setReady(true);
             logger.info('[Redis] Socket.IO Redis adapter enabled (horizontal scaling ready)');
@@ -135,6 +163,15 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 process.on('uncaughtException', (err) => {
+    // Drill 2F (аудит 5): гонка engine.io abortRequest — writeHead по ответу,
+    // чьи заголовки уже ушли (клиент оборвал polling, а ошибка store пришла
+    // позже асинхронно). Это обрыв ОДНОГО ответа, а не порча состояния
+    // процесса: рестарт ради него роняет сокеты всех игроков. Логируем
+    // WARN и продолжаем; любой другой uncaught — по-прежнему fail-fast.
+    if (err && err.code === 'ERR_HTTP_HEADERS_SENT') {
+        logger.warn({ err }, '[uncaughtException] headers already sent (client abort race) — ignored');
+        return;
+    }
     logger.fatal({ err }, '[uncaughtException] Uncaught exception — shutting down');
     process.exit(1);
 });

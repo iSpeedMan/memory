@@ -42,7 +42,8 @@ afterEach(async () => {
         await sleep(30);
     }
     addGameResult.mockClear();
-    try { fs.unlinkSync(journalFile); } catch (_) {}
+    // rm recursive: тесты деградации могут оставить на месте журнала каталог
+    try { fs.rmSync(journalFile, { recursive: true, force: true }); } catch (_) {}
 });
 
 afterAll(() => {
@@ -108,7 +109,7 @@ describe('finishJournal: запись и дочитывание', () => {
         expect(readLines()).toEqual([]);
     });
 
-    test('сбой → ретраи по нарастающему интервалу → успех после восстановления БД', async () => {
+    test('сбой → cb(err, null) после второй попытки → ретраи → успех cb(null, res)', async () => {
         let attempts = 0;
         addGameResult.mockImplementation((data, cb) => {
             attempts++;
@@ -120,8 +121,14 @@ describe('finishJournal: запись и дочитывание', () => {
 
         await sleep(150); // паузы 20 мс + 40 мс, запас на джиттер таймеров
         expect(attempts).toBe(3);
-        expect(onDone).toHaveBeenCalledTimes(1);
         expect(finishJournal.pendingCount()).toBe(0);
+        // Аудит 5, P1: контракт старого recordFinish живёт в журнале —
+        // сначала сбой (итоговый экран без дельт), затем фактическая запись
+        expect(onDone).toHaveBeenCalledTimes(2);
+        expect(onDone.mock.calls[0][0]).toBeInstanceOf(Error);
+        expect(onDone.mock.calls[0][1]).toBeNull();
+        expect(onDone.mock.calls[1][0]).toBeNull();
+        expect(onDone.mock.calls[1][1].gameId).toBe(9);
     });
 
     test('defer без finishKey отклоняется — без ключа нет exactly-once', () => {
@@ -165,5 +172,36 @@ describe('finishJournal: recover после рестарта процесса', 
         expect(fj2.pendingCount()).toBe(0);
         // Успешные записи опустошают файл (перезарисовка без битых строк)
         expect(readLines()).toEqual([]);
+    });
+});
+
+describe('finishJournal: деградация durable-гарантий (аудит 5, P1/P2)', () => {
+    test('сбой записи журнала: статус degraded, обработка в памяти продолжается', async () => {
+        fs.rmSync(journalFile, { force: true, recursive: true });
+        fs.mkdirSync(journalFile); // «файл»-журнал стал каталогом: openSync('a') → EISDIR
+        addGameResult.mockImplementation((data, cb) => cb(null, { gameId: 3, coins: [] }));
+        const onDone = jest.fn();
+
+        finishJournal.defer(PAYLOAD(), onDone);
+
+        await sleep(50);
+        const st = finishJournal.status();
+        expect(st.fileBroken).toBe(true);
+        expect(st.degraded).toBe(true); // /ready обязан показать 503
+        // Результат не теряем: попытка в памяти довела его до БД
+        expect(onDone).toHaveBeenCalledWith(null, expect.objectContaining({ gameId: 3 }));
+        fs.rmSync(journalFile, { force: true, recursive: true });
+    });
+
+    test('ошибка чтения журнала при recover — recoverFailed (Ready блокируется до рестарта)', () => {
+        fs.rmSync(journalFile, { force: true, recursive: true });
+        fs.mkdirSync(journalFile); // каталог вместо файла → EISDIR при чтении
+
+        expect(finishJournal.recover()).toBe(0);
+
+        const st = finishJournal.status();
+        expect(st.recoverFailed).toBe(true);
+        expect(st.degraded).toBe(true);
+        fs.rmSync(journalFile, { force: true, recursive: true });
     });
 });

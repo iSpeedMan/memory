@@ -225,14 +225,25 @@ router.post('/logout', (req, res) => {
     const sessionId = req.sessionID;
     const afterRevoke = (revErr) => {
         if (revErr) logger.warn({ err: revErr, userId }, 'logout: session revocation write failed');
+        // Аудит 5, P1: если отзыв в БД прошёл, WS-сокеты ЭТОЙ сессии гасятся
+        // СРАЗУ, независимо от исхода destroy. Иначе при ошибке destroy
+        // (например, Redis лежит) уже открытое соединение продолжало бы жить
+        // под сессией, отозванной для всего HTTP, — HTTP и WS обязаны иметь
+        // одну политику безопасности.
+        const revokedInDb = !revErr;
         req.session.destroy((err) => {
             if (err) {
                 // Аудит 4, P2: стор не смог уничтожить сессию — рапортовать об
                 // успехе нельзя: браузер почистит cookie, а украденная копия
                 // осталась бы рабочей. Fail-closed: 503, cookie НЕ чистим
-                // (сессия ещё жива), WS-сокеты не трогаем — отзыв уже
-                // зафиксирован в БД и добьёт сессию при следующем запросе.
+                // (сессия ещё жива). Аудит 5, P1: при успешном отзыве в БД
+                // WS-сокеты сессии всё равно гасим — соединение не должно
+                // переживать собственный logout.
                 logger.warn({ err, userId }, 'logout: session destroy failed — failing closed');
+                if (revokedInDb && userId && sessionId) {
+                    const { disconnectSession } = require('../websocket/state/connections');
+                    disconnectSession(userId, sessionId);
+                }
                 return res.status(503).json({ error: i18n.t('server_error', lang) });
             }
             res.clearCookie('connect.sid');

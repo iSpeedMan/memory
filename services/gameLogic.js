@@ -3,7 +3,8 @@ const logger = require('../utils/logger');
 const { getRoom, deleteRoom, markRoomsDirty, broadcastRoomsList } = require('./roomManager');
 const { invalidateLeaderboard } = require('./leaderboardService');
 const botTracker = require('./botTracker');
-const { addGameResult } = require('./gameHistory');
+// addGameResult больше не вызывается отсюда: запись матча целиком ведёт
+// durable-журнал (finishJournal.defer → attempt → gameHistory.addGameResult).
 const outboxService = require('./outboxService');
 const finishJournal = require('./finishJournal');
 const { playBotTurn } = require('./botLogic');
@@ -33,26 +34,20 @@ function debouncedInvalidateLeaderboard(io) {
 // addGameResult атомарен: неудачная попытка откатывается ЦЕЛИКОМ (в БД нет
 // ни истории, ни наград, ни Elo), повтор начинается с чистого листа — реф
 // coin_awards тоже откатился, двойного начисления не будет. Дедлоки уже
-// ретраятся внутри db.transaction, здесь ловим более долгие сбои.
-// Попытки: сразу, +300 мс, +1000 мс. Дальше включается durable-журнал
-// (аудит 4, P1): payload уже на диске, попытки продолжаются с нарастающим
-// интервалом и переживают рестарт процесса — результат матча не теряется.
-// Колбэк вызывается дважды: сначала cb(err) («отложено, покажи итог без
-// дельт»), затем после фактической записи cb(null, res) — обновить экран.
-const FINISH_RETRY_DELAYS_MS = [300, 1000];
+// ретраятся внутри db.transaction, более долгие сбои — ниже.
+// Аудит 5, P1: durable-журнал — единственный драйвер записи финиша. Payload
+// с finishKey попадает на диск (fsync) ДО первой попытки БД: крэш процесса
+// между «финиш сыгран» и коммитом больше не теряет результат — recover()
+// при старте дочитает журнал и доведёт до БД (exactly-once обеспечивает
+// уникальный game_history.finish_key, миграция 006). Раньше журнал
+// подключался только после двух неудачных попыток — между финишем и первой
+// записью на диск оставалось «слепое окно».
+// Колбэк вызывается дважды: сначала cb(err) после второй неудачной попытки
+// («отложено, покажи итог без дельт»), затем после фактической записи
+// cb(null, res) — обновить экран. Оба вызова — из журнала.
 
-function recordFinish(data, cb, attempt = 0) {
-    addGameResult(data, (err, res) => {
-        if (!err) return cb(null, res);
-        if (attempt < FINISH_RETRY_DELAYS_MS.length) {
-            logger.warn({ err, attempt: attempt + 1 }, 'finishGame: record failed — retrying');
-            return setTimeout(() => recordFinish(data, cb, attempt + 1), FINISH_RETRY_DELAYS_MS[attempt]);
-        }
-        // Быстрые ретраи исчерпаны: payload на диске (записан до первой
-        // попытки), попытки продолжит журнал
-        finishJournal.defer(data, cb);
-        cb(err, null);
-    });
+function recordFinish(data, cb) {
+    finishJournal.defer(data, cb);
 }
 
 function upsertCardStat(userId, category, cardValue) {

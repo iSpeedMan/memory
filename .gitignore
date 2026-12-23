@@ -13,6 +13,9 @@ sessions.sqlite
 # --- Build artifacts ---
 dist/
 
+# --- Runtime journal (durable finish-journal, создаётся сервисом) ---
+data/
+
 # --- User uploads (runtime content) ---
 public/uploads/*
 
@@ -44,3 +47,4 @@ desktop.ini
 # --- Local credentials (never commit) ---
 admin_pass.txt
 *_pass.txt
+data/

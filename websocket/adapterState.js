@@ -18,5 +18,8 @@ let adapterReady = null;
 
 module.exports = {
     setReady(value) { adapterReady = value === true; },
-    isReady() { return adapterReady; }
+    isReady() { return adapterReady; },
+    // Тест-хук: вернуть «adapter не настраивался» (null) — кейс аудита 5,
+    // P2: при socketio.redisRequired=true это НЕ готовность (503).
+    _resetForTest() { adapterReady = null; }
 };

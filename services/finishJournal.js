@@ -7,11 +7,12 @@
 // исчезал полностью: игроки получали итоговый экран, комната удалялась,
 // в БД не попадало ничего — ни истории, ни монет, ни Elo, ни outbox-события.
 //
-// Решение: payload финиша ДО первой попытки пишется в append-only файл на
-// диске (строки JSON). Быстрые ретраи исчерпаны — журнал забирает финиш себе
-// и продолжает попытки с нарастающим интервалом (1с → 5с → 15с → 60с, далее
-// каждые 5 минут), пока БД не ответит. Игроки при этом уже видят итоговый
-// экран (без дельт); когда запись доходит до БД, экран обновляется настоящими
+// Решение: payload финиша ДО ПЕРВОЙ попытки пишется в append-only файл на
+// диске (строки JSON, fsync) — журнал является единственным драйвером записи
+// (аудит 5, P1): попытка №1 стартует сразу, ретраи с нарастающим интервалом
+// (1с → 5с → 15с → 60с, далее каждые 5 минут), пока БД не ответит. После
+// второй неудачной попытки колбэки финиша получают (err, null) — итоговый
+// экран без дельт; когда запись доходит до БД, экран обновляется настоящими
 // дельтами, а комната очищается. Рестарт процесса ничего не теряет: при старте
 // recover() дочитывает файл и продолжает обработку.
 //
@@ -21,8 +22,10 @@
 // которого гарантирует миграция 006: повторная попытка находит существующую
 // игру и возвращает её id без повторных начислений (см. gameHistory).
 //
-// Диск — best effort: сбой записи журнала не срывает финиш (попытки остаются
-// в памяти процесса), но фиксируется в логах.
+// Диск — критичный элемент (аудит 5, P1): сбой записи журнала не срывает
+// обработку (попытки остаются в памяти процесса), но переводит журнал в
+// состояние degraded (status()), которое /ready показывает как 503 —
+// гарантия сохранности при рестарте в этот момент ослаблена.
 
 const fs = require('fs');
 const path = require('path');
@@ -32,10 +35,18 @@ const { addGameResult } = require('./gameHistory');
 const { getIo } = require('../websocket/state/connections');
 const outboxService = require('./outboxService');
 
-// Каталог журнала: переопределяется окружением (тесты), в production —
-// постоянный том (conf.storage.persistentDataDir), в dev — <корень>/data.
-const journalDir = process.env.FINISH_JOURNAL_DIR ||
-    (conf.isProduction ? conf.storage.persistentDataDir : path.join(__dirname, '..', 'data'));
+// Каталог журнала: в production — ТОЛЬКО постоянный том (аудит 5): переменная
+// FINISH_JOURNAL_DIR не должна молча уводить журнал с персистентного тома на
+// случайный путь. Вне production переменная работает (тесты, dev).
+const journalDir = (() => {
+    const envDir = process.env.FINISH_JOURNAL_DIR;
+    if (conf.isProduction && envDir) {
+        logger.warn('FINISH_JOURNAL_DIR is ignored in production — the persistent volume is used');
+        return conf.storage.persistentDataDir;
+    }
+    return envDir ||
+        (conf.isProduction ? conf.storage.persistentDataDir : path.join(__dirname, '..', 'data'));
+})();
 const journalFile = path.join(journalDir, 'finish-journal.jsonl');
 
 // Ретраи журнала: нарастающий интервал, затем каждые 5 минут неограниченно
@@ -45,9 +56,31 @@ const RETRY_DELAYS_PARSED = String(process.env.FINISH_JOURNAL_BACKOFF_MS || '100
     .split(',').map(Number).filter(n => Number.isFinite(n) && n > 0);
 const RETRY_DELAYS_MS = RETRY_DELAYS_PARSED.length ? RETRY_DELAYS_PARSED : [1000];
 
-// finishKey -> entry { finishKey, addedAt, data, onDone: [], attempt, timer }
+// После какой по счёту неудачной попытки зарегистрированные колбэки получают
+// cb(err, null) (аудит 5, P1: журнал — единственный драйвер записи, поэтому
+// контракт старого recordFinish «сначала сбой на экран, потом успех» живёт
+// здесь; ретраи при этом НЕ прекращаются — успех доставит cb(null, res)).
+const FAILURE_NOTIFY_ATTEMPT = 2;
+
+// finishKey -> entry { finishKey, addedAt, data, onDone: [], attempt, timer, failureNotified }
 const pending = new Map();
-let fileBroken = false; // сбой чтения/записи — не молчим, но и не спамим
+let fileBroken = false;    // сбой записи/перезаписи — деградация, не тишина
+let recoverFailed = false; // ошибка ЧТЕНИЯ журнала при старте — Ready блокируется
+
+// Аудит 5, P2: состояние durable-журнала для /ready. recoverFailed — журнал
+// не удалось прочитать при старте (состояние незаписанных финишей неизвестно);
+// fileBroken — сбой записи/перезаписи при работе (диск полон, права). Оба
+// варианта означают: гарантия сохранности результатов ослаблена — мониторинг
+// обязан видеть это по 503, а не узнавать из разбора логов.
+function status() {
+    return { degraded: fileBroken || recoverFailed, fileBroken, recoverFailed };
+}
+// Тест-хук (аналог redis._available): интеграционные тесты /ready переключают
+// состояние напрямую, не трогая живой диск.
+function _forceStateForTest(patch) {
+    if (patch && patch.fileBroken !== undefined) fileBroken = patch.fileBroken;
+    if (patch && patch.recoverFailed !== undefined) recoverFailed = patch.recoverFailed;
+}
 
 function ensureDir() {
     try {
@@ -60,7 +93,8 @@ function ensureDir() {
 }
 
 // Добавление строки: открытый дескриптор + fsync — запись обязана пережить
-// внезапный краш процесса (иначе смысл журнала теряется).
+// внезапный краш процесса (иначе смысл журнала теряется). Возвращает true/false:
+// сбой записи — не «тихая» деградация, а видимое состояние (status()/ready).
 function appendEntry(entry) {
     try {
         ensureDir();
@@ -71,9 +105,11 @@ function appendEntry(entry) {
         } finally {
             fs.closeSync(fd);
         }
+        return true;
     } catch (err) {
         fileBroken = true;
         logger.error({ err, finishKey: entry.finishKey }, 'finishJournal: append failed — journal degraded');
+        return false;
     }
 }
 
@@ -135,6 +171,15 @@ function attempt(entry) {
             : RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
         entry.attempt++;
         logger.warn({ err, finishKey: entry.finishKey, attempt: entry.attempt, nextInMs: delay }, 'finishJournal: record failed — will retry');
+        // Аудит 5, P1: после второй неудачной попытки зарегистрированные
+        // колбэки получают (err, null) — итоговый экран без дельт, как раньше
+        // давал recordFinish после исчерпания быстрых попыток. Ретраи НЕ
+        // прекращаются: последующий успех доставит тем же колбэкам cb(null, res).
+        // Восстановленные из файла записи (без колбэков) уведомлять некому.
+        if (entry.attempt >= FAILURE_NOTIFY_ATTEMPT && !entry.failureNotified && entry.onDone.length) {
+            entry.failureNotified = true;
+            entry.onDone.forEach(cb => { try { cb(err, null); } catch (e) { logger.error({ err: e }, 'finishJournal: onDone failed'); } });
+        }
         entry.timer = setTimeout(() => attempt(entry), delay);
         if (entry.timer.unref) entry.timer.unref();
     });
@@ -147,8 +192,14 @@ function toFileEntry(entry) {
 
 /**
  * Отложить финиш в журнал. data.finishKey обязателен — это exactly-once
- * ключ всей цепочки (миграция 006). onDone вызывается с (null, res) после
- * фактической записи в БД.
+ * ключ всей цепочки (миграция 006). Журнал — единственный драйвер записи
+ * (аудит 5, P1): payload пишется на диск (fsync) ДО первой попытки БД,
+ * попытки и ретраи ведёт сам журнал.
+ *
+ * Контракт onDone (как у старого recordFinish):
+ *   cb(err, null) — после второй неудачной попытки, ОДИН раз (итоговый
+ *                   экран без дельт); ретраи продолжаются;
+ *   cb(null, res) — после фактической записи в БД.
  */
 function defer(data, onDone) {
     if (!data || !data.finishKey) {
@@ -180,8 +231,12 @@ function recover() {
         fileBroken = false;
     } catch (err) {
         if (err && err.code === 'ENOENT') return 0; // журнала нет — нечего читать
+        // Аудит 5, P2: не удалось прочитать журнал при старте — состояние
+        // незаписанных финишей НЕИЗВЕСТНО. Молча стартовать нельзя:
+        // recoverFailed блокирует /ready до устранения причины и рестарта.
         fileBroken = true;
-        logger.error({ err }, 'finishJournal: read failed — recovered entries are postponed until next restart');
+        recoverFailed = true;
+        logger.error({ err }, 'finishJournal: read failed — readiness withheld until restart after fix');
         return 0;
     }
     let recovered = 0;
@@ -215,4 +270,4 @@ function pendingCount() {
     return pending.size;
 }
 
-module.exports = { defer, recover, pendingCount, RETRY_DELAYS_MS };
+module.exports = { defer, recover, pendingCount, RETRY_DELAYS_MS, status, _forceStateForTest };

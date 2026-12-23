@@ -82,4 +82,30 @@ describe('authenticateHandshake (WS handshake auth)', () => {
             done();
         });
     });
+
+    // Аудит 5, P1: handshake проверяет revoked_sessions — тот же список
+    // отзыва, что и HTTP-middleware. Логаут с упавшим destroy пишет отзыв
+    // в БД; копия cookie не должна собирать НОВЫЕ WS-соединения.
+    test('сессия отозвана (запись в revoked_sessions) — revoked', done => {
+        db.get.mockImplementationOnce((sql, params, cb) =>
+            cb(null, { sess_ver: 3, revoked_hash: 'a'.repeat(64) }));
+        authenticateHandshake(makeSocket({ userId: 7, sessVer: 3 }), (err, auth) => {
+            expect(err).toBeNull();
+            expect(auth).toEqual({ ok: false, reason: 'revoked' });
+            done();
+        });
+    });
+
+    test('запрос идёт в revoked_sessions с SHA-256 хешем sessionID (один LEFT JOIN)', done => {
+        db.get.mockImplementationOnce((sql, params, cb) => cb(null, { sess_ver: 3 }));
+        authenticateHandshake(makeSocket({ userId: 7, sessVer: 3 }), () => {
+            const sql = db.get.mock.calls[0][0];
+            expect(sql).toMatch(/revoked_sessions/);
+            expect(sql).toMatch(/LEFT JOIN/);
+            // Хеш sessionID, а не сам id — как в HTTP-middleware
+            expect(db.get.mock.calls[0][1][0]).toMatch(/^[a-f0-9]{64}$/);
+            expect(db.get.mock.calls[0][1][1]).toBe(7);
+            done();
+        });
+    });
 });

@@ -1,11 +1,12 @@
 'use strict';
 
-// Логаут (аудит 4, P2):
+// Логаут (аудит 4, P2 + аудит 5, P1):
 //   1) отзыв сессии пишется в revoked_sessions ДО destroy — если destroy в
 //      Redis упадёт, украденная копия cookie всё равно отклоняется
 //      sessionRevocation-мидлварой;
-//   2) ошибка destroy — fail-closed: 503, cookie НЕ чистится, WS-сокеты
-//      сессии не отключаются, успех не рапортуется;
+//   2) ошибка destroy — fail-closed: 503, cookie НЕ чистится, успех не
+//      рапортуется; НО при успешном отзыве в БД WS-сокеты сессии гасятся
+//      сразу — соединение не должно переживать собственный logout;
 //   3) успешный destroy — как раньше: clearCookie + disconnectSession.
 // Обработчик извлекается из стека роутера (как в adminDeleteUser.test.js).
 
@@ -61,7 +62,7 @@ describe('POST /logout', () => {
         expect(res.status).not.toHaveBeenCalled();
     });
 
-    test('destroy упал: 503, cookie не чистится, сокеты не трогаются, успех не рапортуется', () => {
+    test('destroy упал при успешном отзыве: 503, cookie не чистится, НО сокеты сессии гасятся', () => {
         const session = { userId: 7, destroy: jest.fn(cb => cb(new Error('store down'))) };
         const res = makeRes();
 
@@ -70,10 +71,27 @@ describe('POST /logout', () => {
         expect(res.status).toHaveBeenCalledWith(503);
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
         expect(res.clearCookie).not.toHaveBeenCalled();
-        expect(disconnectSession).not.toHaveBeenCalled();
+        // Аудит 5, P1: отзыв в БД прошёл — WS-соединение не должно переживать
+        // logout, даже когда стор не смог уничтожить сессию
+        expect(disconnectSession).toHaveBeenCalledWith(7, 'sess-xyz-2');
         // Отзыв в БД при этом всё равно зафиксирован: сессия мертва для
         // последующих запросов, даже оставаясь в сторе
         expect(db.run).toHaveBeenCalledTimes(1);
+    });
+
+    test('destroy упал И отзыв в БД не прошёл: 503, сокеты НЕ трогаются (сессия ещё жива)', () => {
+        db.run.mockImplementation((sql, params, cb) => cb(new Error('db down')));
+        const session = { userId: 7, destroy: jest.fn(cb => cb(new Error('store down'))) };
+        const res = makeRes();
+
+        handleLogout({ session, sessionID: 'sess-xyz-5' }, res);
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.clearCookie).not.toHaveBeenCalled();
+        // Отзыв не зафиксирован — сессия формально ещё валидна, гасить
+        // сокеты и «успех» нельзя
+        expect(disconnectSession).not.toHaveBeenCalled();
+        expect(res.json).not.toHaveBeenCalledWith({ success: true });
     });
 
     test('сбой записи отзыва в БД не ломает логаут (defense-in-depth, не первичный механизм)', () => {
