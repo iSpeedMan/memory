@@ -9,9 +9,9 @@
 #   2) голый дамп .sql.gz (cron-дампы /var/backups/memory) — структурная
 #      проверка: состав таблиц, имена миграций, users.
 #
-# Разворачивает дамп во временную базу memorydb_verify и сверяет с боевой.
-# Битый/неполный дамп — ненулевой код выхода и запись в журнал. Временная
-# база и файлы удаляются при любом исходе.
+# Разворачивает дамп во временную базу memorydb_verify_<секунды>_<PID> и
+# сверяет с боевой. Битый/неполный дамп — ненулевой код выхода и запись в
+# журнал. Временная база и файлы удаляются при любом исходе (trap).
 #
 # Использование:
 #   verify-restore.sh [файл.sql.gz | каталог-бэкапа]
@@ -22,7 +22,11 @@
 set -u
 
 REAL_DB="${DB_NAME:-memorydb}"
-VERIFY_DB="memorydb_verify"
+# Аудит 8 (аудитора), P2: имя временной базы уникально для запуска (секунды +
+# PID) — DROP в cleanup может упасть только на СВОЮ базу этого запуска и
+# никогда не заденет существующую базу пользователя, даже если кто-то когда-то
+# создал базу с «постоянным» именем верификатора.
+VERIFY_DB="memorydb_verify_$(date +%s)_$$"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/memory}"
 # Каталог бэкапов приложения (scripts/backup.js): по умолчанию <репозиторий>/backups
 # (скрипт лежит в <репозиторий>/scripts). При установке в /usr/local/bin задаётся
@@ -92,7 +96,9 @@ else
 fi
 
 # ---------- восстановление во временную базу ----------
-if ! mysql -e "DROP DATABASE IF EXISTS $VERIFY_DB; CREATE DATABASE $VERIFY_DB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;" 2>/dev/null; then
+# Имя уже уникально (см. выше): DROP нужен только для ре-ранна в рамках того
+# же PID, что невозможно, — оставляем CREATE без предварительного DROP.
+if ! mysql -e "CREATE DATABASE $VERIFY_DB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;" 2>/dev/null; then
     fail "не удалось создать базу $VERIFY_DB"
 fi
 if ! mysql "$VERIFY_DB" < "$SQL" 2>/dev/null; then
@@ -120,8 +126,16 @@ fi
 if [ -z "$VERIFY_MIGR" ] || [ "$REAL_MIGR" != "$VERIFY_MIGR" ]; then
     fail "$LABEL (миграции: $VERIFY_MIGR/$REAL_MIGR)"
 fi
-if [ -z "$VERIFY_USERS" ] || [ "$VERIFY_USERS" = "0" ] || [ "$REAL_USERS" != "$VERIFY_USERS" ]; then
-    fail "$LABEL (users: $VERIFY_USERS/$REAL_USERS)"
+if [ -z "$VERIFY_USERS" ] || [ "$VERIFY_USERS" = "0" ]; then
+    fail "$LABEL (users: пусто или 0 — дамп неполный)"
+fi
+# Аудит 8: равенство счётчика users с живой базой было ложным срабатыванием —
+# живая база легитимно уходит вперёд между бэкапом и проверкой (новые
+# регистрации за день). Дрейф данных — предупреждение; строгими остаются
+# структурные проверки: состав таблиц и имена миграций сверяются ХЕШАМИ
+# СПИСКОВ (см. выше), а не количеством.
+if [ "$REAL_USERS" != "$VERIFY_USERS" ]; then
+    log "WARN: $LABEL (users: в дампе $VERIFY_USERS, в живой базе $REAL_USERS — ожидаемый дрейф данных)"
 fi
 
 # ---------- режим директории: сверка с manifest ----------

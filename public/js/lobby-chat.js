@@ -508,7 +508,7 @@ function _markCurrentAnnouncementsSeen() {
 
 // ==================== УВЕДОМЛЕНИЕ О ПРОШЕДШЕМ СБРОСЕ РЕЙТИНГА ====================
 // Сервер присылает дату последнего выполненного сброса (lastRatingReset в
-// /api/admin/announcements/public). Карточка живёт в info-модалке 7 дней
+// /api/announcements/public). Карточка живёт в info-модалке 7 дней
 // (потом пропадает сама), закрывается вручную по ✕; бейдж на #infoBtn горит,
 // пока уведомление не прочитано (открытие модалки гасит бейдж — как у анонсов).
 const RESET_NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -896,7 +896,7 @@ window.socket.on('announcementsUpdate', (data) => {
     }
 });
 
-fetch('/api/admin/announcements/public')
+fetch('/api/announcements/public')
     .then(r => r.ok ? r.json() : null)
     .then(data => {
         if (!data) return;

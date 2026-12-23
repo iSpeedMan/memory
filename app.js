@@ -234,6 +234,7 @@ const shopRoutes          = require('./routes/shop');
 const dailyRewardRoutes   = require('./routes/dailyReward');
 const questsRoutes        = require('./routes/quests');
 const clientLogRoutes     = require('./routes/clientLog');
+const gameSettingsRoutes  = require('./routes/gameSettings');
 
 const swaggerUi   = require('swagger-ui-express');
 const swaggerSpec = require('./docs/swagger');
@@ -297,6 +298,9 @@ app.use('/api/announcements', announcementsRoutes);
 app.use('/api/daily-reward', dailyRewardRoutes);
 app.use('/api/quests', questsRoutes);
 app.use('/api/client-log', clientLogRoutes);
+// Публичные игровые настройки (расценки подсказок) — нейтральный путь вне
+// админ-префикса (аудит IDOR, P3: /api/admin не содержит открытых GET)
+app.use('/api/game-settings', gameSettingsRoutes);
 
 // Глобальный обработчик ошибок вынесен именованной функцией: tests/integration
 // подключает его напрямую к мини-приложению (после app.use() маршрут-провокатор

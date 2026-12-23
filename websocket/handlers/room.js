@@ -26,6 +26,23 @@ function applyGameCosmetics(player, cosmetics) {
     player.nameColor = cosmetics?.nameColor || null;
 }
 
+// Аудит WS-sweep (P3): сокет мог остаться в socket-комнате другой партии
+// (spectate не создаёт player-запись, isUserInAnyRoom её не видит). Без
+// очистки cardClick/useHint/чат резолвят ПЕРВУЮ room_*-комнату по порядку
+// join — клики собственного матча уходят в чужую комнату и молча
+// отбрасываются (софт-лок своей партии до чистки). Комнаты, где пользователь
+// — участник (своя живая партия), не трогаем.
+function leaveStaleGameRooms(socket, keepRoomId) {
+    const { getRoom } = require('../../services/roomManager');
+    const userId = socket.request.session?.userId;
+    for (const r of Array.from(socket.rooms)) {
+        if (!(r.startsWith('room_') || r.startsWith('botRoom_')) || r === keepRoomId) continue;
+        const rm = getRoom(r);
+        if (rm && userId && rm.players.some(p => p.id === userId)) continue;
+        socket.leave(r);
+    }
+}
+
 function handleCreateRoom(io, socket) {
     socket.on('createRoom', async (data) => {
         if (!data || typeof data !== 'object') return;
@@ -58,6 +75,12 @@ function handleCreateRoom(io, socket) {
                 creatorId: userId, creatorName: session.username, creatorAvatar: session.avatar || '😶',
                 category: safeCategory, status: 'waiting', createdAt: now,
                 isPrivate, gridSize, totalPairs,
+                // Аудит WS-sweep (P1): приватность комнаты теперь enforcing'ится.
+                // Раньше isPrivate влиял только на иконку и запрет spectate, а id
+                // приватных комнат рассылался всем в лобби через roomsList —
+                // любой мог присоединиться к «приватной» партии, зная id.
+                // Приглашённые друзья регистрируются серверно (инвайт-реестр).
+                invitedUsers: isPrivate ? new Set() : null,
                 players: [{ id: userId, name: session.username, avatar: session.avatar || '😶', socketId: socket.id, score: 0 }],
                 deck: [], openedCards: [], matchedPairs: [],
                 turnIndex: 0, cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
@@ -68,6 +91,7 @@ function handleCreateRoom(io, socket) {
                 // Аудит 6, P2: авторитетный гейт в createRoom (дублирующая
                 // защита после ранней проверки хендлера)
                 if (!createRoom(roomId, newRoom)) return;
+                leaveStaleGameRooms(socket, roomId);
                 socket.join(roomId);
                 socket.emit('roomCreated', cleanRoomData(newRoom));
                 broadcastRoomsList(io);
@@ -76,6 +100,9 @@ function handleCreateRoom(io, socket) {
                 if (invitedFriendId && !isNaN(invitedFriendId) && invitedFriendId !== userId) {
                     areFriends(userId, invitedFriendId, (ok) => {
                         if (ok) {
+                            // Приватная комната: приглашённый друг получает право
+                            // join (инвайт-реестр проверяется в handleJoinRoom)
+                            if (newRoom.invitedUsers) newRoom.invitedUsers.add(invitedFriendId);
                             io.to(`user_${invitedFriendId}`).emit('friendGameInvite', {
                                 roomId, fromName: session.username, fromAvatar: session.avatar || '😶',
                                 nameColor: cosmetics?.nameColor || null,
@@ -105,6 +132,13 @@ function handleCreateBotRoom(io, socket) {
         }
 
         try {
+            // Аудит WS-sweep (P3/P1-ферма): createBotRoom был единственный путь
+            // создания комнат без MAX_ROOMS и без кулдауна — ферма «создал →
+            // пара → disconnect» крутилась без пауз. Теперь те же гейты, что
+            // у createRoom.
+            const { getAllRooms } = require('../../services/roomManager');
+            if (Object.keys(getAllRooms()).length >= MAX_ROOMS) return releaseLock();
+            if (!(await hit('createBotRoom', String(userId), CREATE_ROOM_COOLDOWN_MS, 1))) return releaseLock();
             const check = await botTracker.checkCanCreate(userId);
             if (!check.allowed) {
                 socket.emit('botRoomThrottle', { remainingSeconds: check.remainingSeconds });
@@ -144,6 +178,7 @@ function handleCreateBotRoom(io, socket) {
                 if (!createRoom(roomId, newRoom)) return releaseLock();
                 botTracker.markCreated(userId);
                 friendNotifier.setUserInGame(userId, true);
+                leaveStaleGameRooms(socket, roomId);
                 socket.join(roomId);
                 socket.leave('lobby');
                 broadcastRoomsList(io);
@@ -185,7 +220,15 @@ function handleJoinRoom(io, socket) {
         const { getRoom } = require('../../services/roomManager');
         const room = getRoom(roomId);
         if (isUserInAnyRoom(userId)) return;
+        // Аудит WS-sweep (P1): приватная комната — только по серверному
+        // инвайту (createRoom регистрирует приглашённого друга в
+        // invitedUsers). Знание id больше не даёт доступа: раньше id всех
+        // комнат, включая приватные, рассылался в лобби через roomsList.
+        if (room && room.isPrivate && !(room.invitedUsers && room.invitedUsers.has(userId))) return;
         if (room && room.status === 'waiting' && room.creatorId !== userId) {
+            // Аудит WS-sweep (P3): чистим стейл socket-комнаты (просмотренные
+            // партии) — иначе они перехватывали адресацию cardClick/чата
+            leaveStaleGameRooms(socket, roomId);
             room.players.push({ id: userId, name: session.username, avatar: session.avatar || '😶', socketId: socket.id, score: 0 });
             room.status = 'playing';
             room.deck = generateDeck(room.totalPairs || 18);
@@ -240,6 +283,9 @@ function handleSpectateRoom(io, socket) {
         const { getRoom } = require('../../services/roomManager');
         const room = getRoom(roomId);
         if (room && room.status === 'playing' && !room.isPrivate) {
+            // Аудит WS-sweep (P3): чистим стейл socket-комнаты; своя живая
+            // партия внутри helper не трогается (там пользователь — участник)
+            leaveStaleGameRooms(socket, roomId);
             socket.join(roomId);
             socket.leave('lobby');
             socket.emit('spectateStart', {
@@ -253,4 +299,4 @@ function handleSpectateRoom(io, socket) {
     });
 }
 
-module.exports = { handleCreateRoom, handleCreateBotRoom, handleJoinRoom, handleSpectateRoom };
+module.exports = { handleCreateRoom, handleCreateBotRoom, handleJoinRoom, handleSpectateRoom, leaveStaleGameRooms };

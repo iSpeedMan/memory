@@ -190,7 +190,7 @@ window.socket.on('gameOver', () => { setHintButtonsVisible(false); });
 window.socket.on('roomClosed', () => { setHintButtonsVisible(false); });
 
 // Load hint settings from server on startup for display
-fetch('/api/admin/hint-settings-public')
+fetch('/api/game-settings/hint-settings')
     .then(r => r.ok ? r.json() : null)
     .then(cfg => {
         if (!cfg) return;

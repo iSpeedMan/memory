@@ -45,8 +45,15 @@ function setupDmHandlers(socket, session) {
             socket.emit('dmError', { error: 'dm_too_fast' });
             return;
         }
-        checkFriends(session.userId, receiverId, (ok) => {
+        checkFriends(session.userId, receiverId, async (ok) => {
             if (!ok) return;
+            // Аудит WS-sweep (P3): секундный лимит не мешает долговременному
+            // флуду (3600 сообщений/час в одну таблицу). Суточный потолок
+            // на отправителя — 500 DM, окно в общем Redis-сторе.
+            if (!(await hit('dm_daily', String(session.userId), 24 * 60 * 60 * 1000, 500))) {
+                socket.emit('dmError', { error: 'dm_daily_limit' });
+                return;
+            }
             validateDmReply(data.replyTo, session.userId, receiverId, (answer) => {
                 const reply = answer ? { id: answer.replyTo, name: answer.replyName, text: answer.replyText } : null;
                 saveMessage(session.userId, receiverId, content, async (result) => {
@@ -103,8 +110,14 @@ function setupDmHandlers(socket, session) {
         if (!data || typeof data !== 'object') return;
         const friendId = parseInt(data.friendId, 10);
         if (!friendId || isNaN(friendId)) return;
-        markRead(session.userId, friendId, (err, ids) => {
-            if (!err && ids && ids.length) emitToUser(friendId, 'dmRead', { by: session.userId, ids });
+        // Аудит WS-sweep (P3): консистентность с getDmHistory/dmTyping —
+        // операции над перепиской только для актуальных друзей; у экс-друга
+        // не остаётся канала нотификаций dmRead по старым сообщениям
+        checkFriends(session.userId, friendId, (ok) => {
+            if (!ok) return;
+            markRead(session.userId, friendId, (err, ids) => {
+                if (!err && ids && ids.length) emitToUser(friendId, 'dmRead', { by: session.userId, ids });
+            });
         });
     });
 

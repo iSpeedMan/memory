@@ -7,12 +7,11 @@ const USERS_LIST_KEY = 'metro:users:list';
 const USERS_LIST_TTL = 30; // секунд
 
 function setupLobbyHandlers(socket, session) {
-    let lastUsersListTime = 0;
-
     socket.on('getUsersList', async () => {
-        const now = Date.now();
-        if (now - lastUsersListTime < 5000) return;
-        lastUsersListTime = now;
+        // Аудит WS-sweep (P3): троттлинг 5с был per-СОКЕТ — N вкладок давали
+        // N× частоту, переподключение сбрасывало. wsRateLimit — per-user
+        // в Redis (1 запрос / 5с на пользователя), как у остальных событий.
+        if (!(await wsRateLimit(session.userId, 'getUsersList', 1, 5000))) return;
 
         // Проверяем Redis-кэш (общий для всех инстансов)
         if (redis.isAvailable) {

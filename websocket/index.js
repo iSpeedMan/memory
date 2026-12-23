@@ -1,5 +1,5 @@
 const db = require('../db');
-const { cleanupOldRooms, roomsListCache, rooms } = require('../services/roomManager');
+const { cleanupOldRooms, roomsListCache, publicRoomsData } = require('../services/roomManager');
 const { throttleCardClick, processCardFlip, clearThrottleInterval } = require('../services/gameLogic');
 const { clearCleanupTimer } = require('../services/botTracker');
 const { clearWsRateLimitTimer } = require('../middleware/wsRateLimit');
@@ -8,19 +8,22 @@ const {
     handleCardClick, handleDisconnect, handleRejoinRoom, handleLeaveRejoinableRoom,
     handleAbandonGame, clearCooldownCleanup, handleUseHint, handleRematch
 } = require('./gameHandlers');
-const { cleanRoomData } = require('../utils/helpers');
-const {
-    setupChatHandlers,
+const { setupChatHandlers,
     invalidateChatState,
     clearChatCleanupInterval
 } = require('./chatHandlers');
 const logger = require('../utils/logger');
+const { hit } = require('../utils/rateStore');
 const coinsService = require('../services/coinsService');
 const friendNotifier = require('../services/friendNotifier');
 const outboxService = require('../services/outboxService');
 const finishJournal = require('../services/finishJournal');
 const scheduler = require('../services/scheduler');
 const sessionRevocation = require('../middleware/sessionRevocation');
+
+// Аудит WS-sweep (P2): максимум одновременных сокетов одного пользователя.
+// 5 хватает на «телефон + планшет + пара вкладок»; остальное — абьюз.
+const MAX_SOCKETS_PER_USER = 5;
 
 const {
     connectedSockets,
@@ -108,10 +111,33 @@ function initWebSocket(io) {
         authenticateHandshake(socket, (err, auth) => {
             if (err) return next(new Error('session check unavailable'));
             if (!auth.ok) return next(new Error(auth.reason === 'revoked' ? 'session revoked' : 'unauthorized'));
-            socket.data.userId = auth.userId;
-            socket.data.sessVer = auth.sessVer;
-            socket.data.sessionId = auth.sessionId;
-            next();
+            // Аудит WS-sweep (P2): кап сокетов НА ПОЛЬЗОВАТЕЛЯ. Глобального
+            // MAX_CONNECTED_SOCKETS мало: один аккаунт мог открыть сотни
+            // сокетов (вкладки/скрипт) — каждый входил в lobby/user_N/sess_*,
+            // а каждый connect/disconnect давал io.emit('onlineCount') всем
+            // и serialized-рассылку roomsList → O(N×N) амплификация.
+            if (getUserSocketCount(auth.userId) >= MAX_SOCKETS_PER_USER) {
+                logger.warn({ userId: auth.userId }, 'Per-user socket limit reached, rejecting incoming socket');
+                return next(new Error('too many connections'));
+            }
+            // Лимит частоты handshake (30/мин на пользователя): каждый
+            // handshake = SELECT сессии с JOIN в БД — дешёвый рычаг DB-QPS
+            // без этого лимита. 30 хватает на переподключения и reload'ы.
+            hit('ws_handshake', String(auth.userId), 60000, 30).then(ok => {
+                if (!ok) return next(new Error('too many connections'));
+                socket.data.userId = auth.userId;
+                socket.data.sessVer = auth.sessVer;
+                socket.data.sessionId = auth.sessionId;
+                next();
+            }).catch(() => {
+                // Стор лимитера недоступен — handshake не блокируем (кап выше
+                // уже отработал); hit() внутренне падает в память, ветка
+                // чисто защитная
+                socket.data.userId = auth.userId;
+                socket.data.sessVer = auth.sessVer;
+                socket.data.sessionId = auth.sessionId;
+                next();
+            });
         });
     });
 
@@ -170,7 +196,8 @@ function initWebSocket(io) {
 
         socket.emit('roomsList', (() => {
             if (roomsListCache.dirty) {
-                roomsListCache.data = Object.values(rooms).map(r => cleanRoomData(r));
+                // Аудит WS-sweep (P1): приватные комнаты не перечислимы
+                roomsListCache.data = publicRoomsData();
                 roomsListCache.dirty = false;
             }
             return roomsListCache.data || [];

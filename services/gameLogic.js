@@ -14,6 +14,7 @@ const coinsService = require('./coinsService');
 const hintSettings = require('./hintSettings');
 const rematchService = require('./rematchService');
 const friendNotifier = require('./friendNotifier');
+const { clearRejoinTimer } = require('../websocket/state/roomState');
 
 const BASE_POINTS = 2;
 const PROCESSING_SAFETY_MS = 2000;
@@ -236,6 +237,19 @@ function emitGameCoins(io, res) {
 }
 
 function finishGame(io, room, roomId) {
+    // Аудит WS-sweep (P1): защита от ДВОЙНОГО финиша. Раньше room.finishing
+    // выставлялся только в error-ветке отложенной записи, а на входе функции
+    // ничего не проверялось: гонка «последний cardClick → disconnect в том же
+    // тике» успевала вызвать finishGame дважды, каждый раз с НОВЫМ
+    // crypto.randomUUID() — дедуп в БД по finish_key не срабатывал, и матч
+    // записывался дважды (двойные монеты/Elo/квест-прогресс). Флаг ставится
+    // СИНХРОННО до recordFinish, поэтому повторный вызов из любого события
+    // (disconnect, abandon, повторный match) отпадает сразу. Проверка status
+    // толерантна к отсутствию поля: все прод-комнаты имеют status, а существующие
+    // тесты передают комнаты без него.
+    if (!room || room.finishing || (room.status && room.status !== 'playing')) return;
+    room.finishing = true;
+
     const category = room.category;
     const failedFlips = room.failedFlips || 0;
     const maxCombo = room.maxCombo || 0;
@@ -273,7 +287,15 @@ function finishGame(io, room, roomId) {
         cleanChatHistory(roomId);
         // Освобождаем inGameUsers ДО удаления комнаты (пока есть доступ к players)
         room.players.forEach(p => {
-            if (p.id && p.id !== 'bot_cpu') friendNotifier.setUserInGame(p.id, false);
+            if (p.id && p.id !== 'bot_cpu') {
+                friendNotifier.setUserInGame(p.id, false);
+                // Аудит WS-sweep (P3): после естественного финиша rejoin-запись
+                // отключавшегося участника больше не нужна — комнаты нет, а без
+                // очистки isUserInAnyRoom молча блокировал ему новые игры до
+                // 10 минут (closeRoom чистит записи только при deleted === true,
+                // но после финиша комната уже удалена и ветка не срабатывала)
+                clearRejoinTimer(p.id);
+            }
         });
         deleteRoom(roomId);
         broadcastRoomsList(io);

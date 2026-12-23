@@ -407,8 +407,15 @@ router.post('/profile', async (req, res) => {
     const safeAvatar = sanitizeAvatar(avatar);
     const validGenders = ['male', 'female'];
     const safeGender = validGenders.includes(gender) ? gender : null;
+    // Аудит IDOR (P3): тема/язык пишутся в БД и попадают в ответы getLang/i18n —
+    // whitelist значений клиента + лимит длины, иначе произвольная строка
+    // (до 64 КБ из тела) оседает в колонке и тянется через каждый ответ
+    const THEMES = ['dark', 'light'];
+    const LANGS = ['auto', 'ru', 'en'];
+    const safeTheme = THEMES.includes(theme) ? theme : 'dark';
+    const safeLanguage = LANGS.includes(language) ? language : 'auto';
     let query = 'UPDATE users SET email = ?, avatar = ?, theme = ?, language = ?, chat_disabled = ?, gender = ?';
-    let params = [email || null, safeAvatar, theme || 'dark', language || 'auto', chatDisabled ? 1 : 0, safeGender];
+    let params = [email || null, safeAvatar, safeTheme, safeLanguage, chatDisabled ? 1 : 0, safeGender];
     // Смена пароля отзывает все ДРУГИЕ сессии пользователя; текущая сессия
     // сохраняется (её версия обновится ниже), остальные получат 401
     const passwordChanged = Boolean(newPassword);
@@ -426,8 +433,8 @@ router.post('/profile', async (req, res) => {
     db.run(query, params, (err) => {
         if (!err) {
             req.session.avatar = safeAvatar;
-            req.session.theme = theme || 'dark';
-            req.session.language = language || 'auto';
+            req.session.theme = safeTheme;
+            req.session.language = safeLanguage;
             if (passwordChanged) {
                 // Текущая сессия «перескакивает» на новую версию — остаётся живой
                 req.session.sessVer = Number(req.session.sessVer || 0) + 1;

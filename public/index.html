@@ -466,6 +466,7 @@
                 <button type="button" id="tabCatsBtn" class="metro-btn accent-purple" data-i18n="title_cats">📚</button>
                 <button type="button" id="tabShopBtn" class="metro-btn secondary" title="Магазин" data-i18n="shop_cat_title" data-i18n-attr="title">🛍️</button>
                 <button type="button" id="tabStatsBtn" class="metro-btn secondary" data-i18n="tab_server_stats">🗄️</button>
+                <button type="button" id="tabOutboxBtn" class="metro-btn secondary" data-i18n="outbox_title" data-i18n-attr="title" title="Outbox / dead-letter">📮</button>
                 <button type="button" id="tabCustomCatsBtn" class="metro-btn secondary">
                     <span data-i18n="tab_custom_cats">🪄</span>
                     <span id="pendingCatsBadge" class="pending-badge hidden">0</span>
@@ -641,6 +642,17 @@
             <!-- Custom Categories Tab -->
             <div id="adminCustomCatsSection" class="hidden">
                 <div id="adminCustomCatsList" class="metro-list"></div>
+            </div>
+
+            <!-- Outbox / Dead-letter Tab (аудит 8: просмотр и повторная постановка) -->
+            <div id="adminOutboxSection" class="hidden">
+                <div class="metro-btn-group mb-m">
+                    <span id="adminOutboxPending" class="text-dim" data-i18n="outbox_pending">В очереди:</span>
+                    <strong id="adminOutboxPendingVal">0</strong>
+                    <button type="button" id="adminOutboxRefresh" class="metro-btn secondary" data-i18n="outbox_refresh" data-i18n-attr="title" title="Обновить">🔄</button>
+                    <button type="button" id="adminOutboxRequeueAll" class="metro-btn accent-orange" data-i18n="outbox_requeue_all">♻️ Вернуть все</button>
+                </div>
+                <div id="adminOutboxList" class="metro-list"></div>
             </div>
 
             <!-- Shop Management Tab -->
@@ -1001,6 +1013,7 @@
     <script src="js/admin-stats.js"></script>
     <script src="js/admin-categories.js"></script>
     <script src="js/admin-users.js"></script>
+    <script src="js/admin-outbox.js"></script>
     <script src="js/admin-custom-cats.js"></script>
     <script src="js/admin.js"></script>
     <script src="js/lobby-shop.js"></script>

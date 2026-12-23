@@ -158,7 +158,9 @@ router.post('/users/:id/mute-chat', isAdmin, (req, res) => {
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: i18n.t('invalid_id', getLang(req)) });
     const mutedUntil = Date.now() + 24 * 60 * 60 * 1000;
     db.run('UPDATE users SET chat_muted_until = ?, chat_violations = 6 WHERE id = ?',
-        [mutedUntil, id], (err) => {
+        [mutedUntil, id], function(err) {
+            // Пользователь не существует — 404, а не ложный успех (аудит IDOR)
+            if (!err && this.changes === 0) return res.status(404).json({ error: i18n.t('not_found', getLang(req)) });
             if (!err) {
                 const ws = require('../../websocket');
                 ws.invalidateChatState(id);
@@ -172,7 +174,9 @@ router.post('/users/:id/mute-chat', isAdmin, (req, res) => {
 router.post('/users/:id/unmute-chat', isAdmin, (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: i18n.t('invalid_id', getLang(req)) });
-    db.run('UPDATE users SET chat_muted_until = 0, chat_violations = 0 WHERE id = ?', [id], (err) => {
+    db.run('UPDATE users SET chat_muted_until = 0, chat_violations = 0 WHERE id = ?', [id], function(err) {
+        // Пользователь не существует — 404, а не ложный успех (аудит IDOR)
+        if (!err && this.changes === 0) return res.status(404).json({ error: i18n.t('not_found', getLang(req)) });
         if (!err) {
             const ws = require('../../websocket');
             ws.invalidateChatState(id);

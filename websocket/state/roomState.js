@@ -145,7 +145,11 @@ function closeRoom(io, roomId, reason = 'opponent_left', leaverId = null) {
         // Соперник ничего не получает — иначе согласованный дисконнект
         // позволял бы фармить рейтинг. Рестарт/краш сервера сюда не попадает:
         // leaverId передают только явные пути выхода из игры.
-        if (leaverId && room && room.status === 'playing' && !room.isBotMatch) {
+        // Аудит WS-sweep (P2): при room.finishing матч УЖЕ доигран и его
+        // результат летит в БД (возможно, отложенно через durable-журнал) —
+        // Elo посчитается реальным исходом. Абандон-луз поверх дал бы
+        // двойную мутацию рейтинга (победа + поражение одновременно).
+        if (leaverId && room && room.status === 'playing' && !room.isBotMatch && !room.finishing) {
             const opponent = room.players.find(p => p.id !== leaverId && !p.isBot);
             if (opponent) {
                 require('../../services/ratingService').applyAbandonLoss(leaverId, opponent.id, (err) => {

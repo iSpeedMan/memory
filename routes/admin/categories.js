@@ -232,7 +232,11 @@ router.post('/custom-categories/:id/reject', isAdmin, (req, res) => {
     const lang = getLang(req);
     db.run('UPDATE user_categories SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?',
         ['rejected', req.session.userId, id],
-        (err) => { cache.invalidate('admin:custom-cats:all', 'admin:custom-cats:pending', 'admin:stats'); res.json(err ? { error: i18n.t('database_error', lang) } : { success: true }); });
+        function(err) {
+            if (!err && this.changes === 0) return res.status(404).json({ error: i18n.t('not_found', lang) });
+            cache.invalidate('admin:custom-cats:all', 'admin:custom-cats:pending', 'admin:stats');
+            res.json(err ? { error: i18n.t('database_error', lang) } : { success: true });
+        });
 });
 
 module.exports = router;

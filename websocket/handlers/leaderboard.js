@@ -15,6 +15,12 @@ function setupLeaderboardHandlers(socket) {
         // отбрасывал подписку при быстром переключении вкладок, и вкладка
         // «зависала» со старыми данными (комната на сервере не менялась)
         if (cat === lastSubCategory && now - lastSubTime < 500) return;
+        // Аудит WS-sweep (P3): глобальный троттлинг на ЛЮБОЕ переключение —
+        // раньше чередование A,B,A,B на скорости транспорта обходило проверку
+        // (категория всегда ≠ последней), превращая подписку в самоподпитывающийся
+        // насос эмитов к самому себе. 150 мс на переключение UX не ломает
+        // (переключение вкладок руками медленнее), а насос гасит.
+        if (now - lastSubTime < 150) return;
         lastSubTime = now;
         lastSubCategory = cat;
         if (!leaderboardSubs.has(cat) && leaderboardSubs.size >= MAX_LEADERBOARD_SUBS) return;

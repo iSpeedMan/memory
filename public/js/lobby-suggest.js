@@ -51,7 +51,7 @@ if (document.getElementById('suggestCatFileZone')) {
 
 (async function loadSuggestCost() {
     try {
-        const res = await fetch('/api/admin/hint-settings-public');
+        const res = await fetch('/api/game-settings/hint-settings');
         if (!res.ok) return;
         const cfg = await res.json();
         const cost = cfg.suggest_cat_cost || 0;

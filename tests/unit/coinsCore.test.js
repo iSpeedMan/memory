@@ -121,17 +121,20 @@ describe('awardCoins (публичная обёртка)', () => {
     });
 });
 
+// Аудит Memcoin-sweep (P2): бонус унифицирован с routes/dailyReward.js —
+// base × clamp(streak, 1, 50). В тестовой БД server_settings пусты, поэтому
+// base = 5 (DEFAULTS.daily_base_reward) — ожидания ниже пересчитаны.
 describe('checkAndAwardDailyBonus', () => {
-    test('первое получение: claimed, +20, серия 1', async () => {
+    test('первое получение: claimed, +5 (base × серия 1), серия 1', async () => {
         expect(await bonus(fresh)).toBe(true);
         const row = await get('SELECT coins, daily_streak, last_daily_bonus FROM users WHERE id = ?', [fresh]);
-        expect(Number(row.coins)).toBe(20);
+        expect(Number(row.coins)).toBe(5);
         expect(Number(row.daily_streak)).toBe(1);
         expect(row.last_daily_bonus).toBe(localDateString());
     });
     test('повтор в тот же день — отказ', async () => {
         expect(await bonus(fresh)).toBe(false);
-        expect(Number((await get('SELECT coins FROM users WHERE id = ?', [fresh])).coins)).toBe(20);
+        expect(Number((await get('SELECT coins FROM users WHERE id = ?', [fresh])).coins)).toBe(5);
     });
     test('продолжение серии (вчера) — streak +1', async () => {
         await run('UPDATE users SET last_daily_bonus = ?, daily_streak = 3 WHERE id = ?',
@@ -139,7 +142,8 @@ describe('checkAndAwardDailyBonus', () => {
         expect(await bonus(fresh)).toBe(true);
         const row = await get('SELECT coins, daily_streak FROM users WHERE id = ?', [fresh]);
         expect(Number(row.daily_streak)).toBe(4);
-        expect(Number(row.coins)).toBe(40);
+        // 5 + 5×4 = 25: base × серия 4 (унифицировано с dailyReward.js)
+        expect(Number(row.coins)).toBe(25);
     });
     test('пропуск дня — серия сбрасывается в 1', async () => {
         await run('UPDATE users SET last_daily_bonus = ?, daily_streak = 7 WHERE id = ?',
@@ -147,7 +151,8 @@ describe('checkAndAwardDailyBonus', () => {
         expect(await bonus(fresh)).toBe(true);
         const row = await get('SELECT coins, daily_streak FROM users WHERE id = ?', [fresh]);
         expect(Number(row.daily_streak)).toBe(1);
-        expect(Number(row.coins)).toBe(60);
+        // 5 + 20 + 5 = 30: серия 1, серия 4, сброс (base = 5)
+        expect(Number(row.coins)).toBe(30);
     });
     test('bot_cpu — отказ без запросов', async () => {
         expect(await bonus('bot_cpu')).toBe(false);

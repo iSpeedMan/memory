@@ -222,7 +222,12 @@ function buyItem(userId, itemKey, callback) {
         const user = await tx.get('SELECT coins FROM users WHERE id = ? FOR UPDATE', [userId]);
         if (!user) return { ok: false, error: 'user_not_found' };
 
-        const item = await tx.get('SELECT * FROM shop_items WHERE item_key = ? AND is_active = 1', [itemKey]);
+        // Аудит Memcoin-sweep (P3): цена читается БЛОКИРУЮЩЕ — иначе админ-смена
+        // цены между снапшотом транзакции и списанием давала покупку по старой
+        // цене (окно в миллисекунды, но инвариант «цена на момент списания»
+        // теперь строгий). Порядок блокировок user → item одинаков у всех
+        // покупателей, дедлока нет.
+        const item = await tx.get('SELECT * FROM shop_items WHERE item_key = ? AND is_active = 1 FOR UPDATE', [itemKey]);
         if (!item) return { ok: false, error: 'item_not_found' };
         if (item.price_mc === 0) return { ok: false, error: 'item_free' };
 

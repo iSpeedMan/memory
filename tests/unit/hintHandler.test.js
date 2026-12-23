@@ -39,6 +39,9 @@ function makeSocket(userId) {
 function makeRoom(overrides = {}) {
     return {
         status: 'playing',
+        // Аудит 8: useHint проверяет участие (зритель комнаты не игрок) —
+        // фикстуры комнат содержат участников, userId 5 — игрок
+        players: [{ id: 5 }, { id: 6 }],
         deck: ['A', 'B', 'A', 'B'],
         matchedPairs: [],
         openedCards: [],

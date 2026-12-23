@@ -31,13 +31,28 @@ function handleUseHint(io, socket) {
             reveal_pair: cfg.hint_cost_reveal_pair,
             extra_turn: cfg.hint_cost_extra_turn
         };
-        const cost = HINT_COSTS[hintType];
+        // Аудит WS-sweep (P3, hardening): lookup только СВОИХ свойств —
+        // type вроде 'constructor'/'toString'/'__proto__' проходил по цепочке
+        // прототипа (унаследованные члены truthy) и тратил слот лимита на
+        // неизвестный тип. Эксплуатируемого эффекта не было, но паттерн хрупок.
+        const cost = Object.hasOwn(HINT_COSTS, hintType) ? HINT_COSTS[hintType] : undefined;
         if (!cost && cost !== 0) return;
 
         const roomId = Array.from(socket.rooms).find(r => r.startsWith('room_') || r.startsWith('botRoom_'));
         if (!roomId) return;
         const room = getRoom(roomId);
         if (!room || room.status !== 'playing') return;
+        // Аудит 8, P2: подсказка — привилегия УЧАСТНИКА партии. Зритель
+        // публичной комнаты проходит по факту присутствия в socket.rooms
+        // (spectateRoom делает join в ту же комнату), но игроком не является:
+        // без этой проверки он мог списать свои монеты и получить hintReveal
+        // с содержимым ещё скрытых карт — утечка игровой информации за пределы
+        // механики (содержимое карты можно передать участнику извне).
+        // cardClick отдельной проверки не требует: processCardFlip сам сверяет
+        // игрока и ход (gameLogic.processCardFlip).
+        if (!room.players.some(p => p.id === userId)) return;
+        // Партия доигрывается (идёт финальная запись) — новые подсказки не выдаём
+        if (room.finishing) return;
 
         if (!room.hintsState) room.hintsState = {};
         if (!room.hintsState[userId]) room.hintsState[userId] = { count: 0, extraTurn: false };
@@ -78,17 +93,36 @@ function handleUseHint(io, socket) {
 
         hs.count++;
 
-        coinsService.spendCoins(userId, cost, (err, result) => {
-            if (err || !result.ok) {
-                hs.count--;
-                socket.emit('hintError', { reason: 'not_enough_coins', current: result?.current || 0, cost });
-                return;
-            }
-            socket.emit('coinsUpdate', { coins: result.newBalance, delta: -cost, reason: 'hint_' + hintType });
-
+        // Аудит 8, P2: стоимость 0 разрешена настройками (админ может сделать
+        // подсказку бесплатной), но контракт spendCoins отвергает amount <= 0
+        // («invalid» — защита от багов начисления). Без отдельной ветки
+        // «бесплатная» подсказка падала бы с not_enough_coins и тратила
+        // счётчик. Ноль обходим без списания: монеты не трогаем, coinsUpdate
+        // не шлём.
+        const grantHint = () => {
             if (hintType === 'extra_turn') hs.extraTurn = true;
             socket.emit('hintReveal', hintPayload);
-        });
+        };
+        if (cost > 0) {
+            coinsService.spendCoins(userId, cost, (err, result) => {
+                if (err || !result.ok) {
+                    hs.count--;
+                    // Аудит Memcoin-sweep (P3): сбой БД больше не маскируется
+                    // под «не хватает монет» (иначе игрок с достаточным
+                    // балансом безуспешно ретраил нехватку, тратя счётчик).
+                    // Поле current убрано — spendCoins его не возвращал,
+                    // клиент всегда видел 0.
+                    socket.emit('hintError', err
+                        ? { reason: 'db_error' }
+                        : { reason: 'not_enough_coins', cost });
+                    return;
+                }
+                socket.emit('coinsUpdate', { coins: result.newBalance, delta: -cost, reason: 'hint_' + hintType });
+                grantHint();
+            });
+        } else {
+            grantHint();
+        }
     });
 }
 
@@ -105,6 +139,29 @@ async function startRematchGame(io, rd) {
     if (matchCreationBlockedReason()) throw new Error('finish journal degraded — match creation blocked');
 
     const { p1Id, p2Id, p1Name, p2Name, p1Avatar, p2Avatar, category, gridSize } = rd;
+    const { MAX_ROOMS, rejoinableRooms } = require('../state/roomState');
+    const { getAllRooms } = require('../../services/roomManager');
+    const { getUserSocketCount } = require('../state/connections');
+
+    // Аудит WS-sweep (P2): раньше реванш создавался без проверки занятости и
+    // онлайн-статуса игроков. (а) Игрок успевал вступить в другую комнату за
+    // 30 секунд pending — его сокет уезжал в реванш, а в старой комнате
+    // оставался «призрак» без disconnected: соперник не мог ни доиграть, ни
+    // абандонить (зомби до 2-часовой чистки, луз себе при сдаче). (б) Офлайн-
+    // игрок получал комнату с socketId:null и без rejoin-записи — ловушка для
+    // второго. Занятость = rejoin-запись ИЛИ участие в комнате. Комнаты с
+    // finishing=true не считаем занятостью: их финиш уже в полёте (длится одну
+    // БД-транзакцию), комната вот-вот удалится — иначе честный реванш сразу
+    // после матча падал бы в это окно с rematchError. Ошибки ловит существующий
+    // try/catch в requestRematch → rematchError обоим игрокам.
+    const isBusy = (uid) => {
+        if (rejoinableRooms.has(uid)) return true;
+        return Object.values(getAllRooms()).some(r => r.players.some(p => p.id === uid) && !r.finishing);
+    };
+    if (Object.keys(getAllRooms()).length >= MAX_ROOMS) throw new Error('rematch: room limit reached');
+    if (isBusy(p1Id) || isBusy(p2Id)) throw new Error('rematch: player busy');
+    if (getUserSocketCount(p1Id) === 0 || getUserSocketCount(p2Id) === 0) throw new Error('rematch: player offline');
+
     const newRoomId = generateRoomId('room');
     const totalPairs = (gridSize * gridSize) / 2;
     const deck = generateDeck(totalPairs);

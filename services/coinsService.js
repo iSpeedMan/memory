@@ -125,20 +125,29 @@ function checkAndAwardDailyBonus(userId, io, cb) {
     // «новый день» наступает в местную полночь.
     const today = localDateString();
     const yesterday = localDateString(new Date(Date.now() - 86400000));
+    // Аудит Memcoin-sweep (P2): единая формула с routes/dailyReward.js —
+    // base × clamp(streak, 1, 50). Раньше WS-автоклейм (при входе в комнату)
+    // выдавал фиксированные 20 MC, а HTTP-клейм — base × streak (до 250):
+    // автоклейм «съедал» день за 20 монет, и честный streak-клейм возвращал
+    // already_claimed — игрок систематически недополучал экономику, а сумма
+    // зависела от порядка вызовов.
+    const hintSettings = require('./hintSettings');
+    const base = hintSettings.get().daily_base_reward || 5;
     db.transaction(async (tx) => {
         const row = await tx.get('SELECT last_daily_bonus, daily_streak FROM users WHERE id = ?', [userId]);
         if (!row || row.last_daily_bonus === today) return { claimed: false };
         const streak = row.last_daily_bonus === yesterday ? (row.daily_streak || 0) + 1 : 1;
+        const coins = base * Math.min(Math.max(streak, 1), 50);
         const update = await tx.run(
             'UPDATE users SET last_daily_bonus = ?, daily_streak = ?, coins = COALESCE(coins, 0) + ? WHERE id = ? AND (last_daily_bonus IS NULL OR last_daily_bonus <> ?)',
-            [today, streak, 20, userId, today]
+            [today, streak, coins, userId, today]
         );
         if (update.changes !== 1) return { claimed: false };
         const balance = await tx.get('SELECT coins FROM users WHERE id = ?', [userId]);
-        return { claimed: true, coins: balance?.coins || 0, streak };
+        return { claimed: true, coins, balance: balance?.coins || 0, streak };
     }).then(result => {
         if (!result.claimed) return cb && cb(false);
-        if (io) io.to('user_' + userId).emit('coinsUpdate', { coins: result.coins, delta: 20, reason: 'daily_bonus' });
+        if (io) io.to('user_' + userId).emit('coinsUpdate', { coins: result.balance, delta: result.coins, reason: 'daily_bonus' });
         const { awardDailyAchievements } = require('./achievementService');
         awardDailyAchievements(userId, result.streak, io)
             .then(() => cb && cb(true))

@@ -2,12 +2,28 @@ const express = require('express');
 const db = require('../db');
 const i18n = require('../public/js/i18n.js');
 const { getLang } = require('../middleware/auth');
+const cache = require('../middleware/apiCache');
+const conf = require('../conf');
 const router = express.Router();
 
 function requireAuth(req, res, next) {
     if (!req.session || !req.session.userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
     next();
 }
+
+// Публичный список объявлений (переехал из /api/admin/announcements/public —
+// аудит IDOR, P3: админ-префикс не должен содержать открытых GET). Дата
+// последнего выполненного сброса рейтинга — клиент рисует уведомление
+// в info-модалке в течение 7 дней после сброса.
+router.get('/public', cache.middleware('announcements:public', conf.cache.announcementsMs), (req, res) => {
+    db.all('SELECT id, text, coins_reward, created_at, updated_at FROM server_announcements ORDER BY created_at DESC', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: i18n.t('database_error', getLang(req)) });
+        db.get('SELECT id, executed_at FROM rating_resets WHERE status = ? AND executed_at IS NOT NULL ORDER BY id DESC LIMIT 1', ['done'], (err2, reset) => {
+            const lastRatingReset = (!err2 && reset) ? { id: reset.id, executedAt: Number(reset.executed_at) } : null;
+            res.json({ announcements: rows || [], lastRatingReset });
+        });
+    });
+});
 
 router.post('/:id/claim', requireAuth, (req, res) => {
     const annId = parseInt(req.params.id, 10);

@@ -19,11 +19,21 @@ function broadcastRoomsList(io) {
     broadcastDebounceTimer = setTimeout(() => {
         broadcastDebounceTimer = null;
         if (roomsListCache.dirty) {
-            roomsListCache.data = Object.values(rooms).map(r => cleanRoomData(r));
+            roomsListCache.data = publicRoomsData();
             roomsListCache.dirty = false;
         }
         io.to('lobby').emit('roomsList', roomsListCache.data);
     }, 50);
+}
+
+// Аудит WS-sweep (P1): приватные комнаты не публикуются в списке лобби —
+// их id не должен быть перечислим. Раньше id приватной комнаты получал
+// каждый сокет в лобби, и joinRoom пускал любого знавшего id (isPrivate
+// влиял только на иконку); теперь join требует серверного инвайта
+// (invitedUsers в хендлере joinRoom), а перечисление закрыто здесь —
+// defense in depth.
+function publicRoomsData() {
+    return Object.values(rooms).filter(r => !r.isPrivate).map(r => cleanRoomData(r));
 }
 
 function getRoom(roomId) {
@@ -81,14 +91,19 @@ function getAllRooms() {
 function cleanupOldRooms(io) {
     const now = Date.now();
     let roomsChanged = false;
+    // Аудит WS-sweep (P2): чистка идёт через closeRoom, а не прямым delete —
+    // иначе зомби-состояние: флаг «в игре» (metro:ingame) не снимался НИКОГДА
+    // после 2-часовой чистки играющей комнаты (друзья вечно видели «в игре»),
+    // история чата комнаты не чистилась, а создатель waiting-комнаты не
+    // получал roomClosed и висел на экране ожидания.
+    const { closeRoom } = require('../websocket/state/roomState'); // ленивый require: roomState требует roomManager
     for (const roomId in rooms) {
         const room = rooms[roomId];
         if (room.status === 'waiting' && (now - room.createdAt > 15 * 60 * 1000)) {
-            delete rooms[roomId];
+            closeRoom(io, roomId, 'expired');
             roomsChanged = true;
         } else if (room.status === 'playing' && (now - room.createdAt > 2 * 60 * 60 * 1000)) {
-            io.to(roomId).emit('roomClosed', 'opponent_left');
-            delete rooms[roomId];
+            closeRoom(io, roomId, 'expired');
             roomsChanged = true;
         }
     }
@@ -103,6 +118,7 @@ module.exports = {
     roomsListCache,
     markRoomsDirty,
     broadcastRoomsList,
+    publicRoomsData,
     getRoom,
     createRoom,
     matchCreationBlockedReason,

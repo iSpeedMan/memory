@@ -40,6 +40,13 @@ function makeRateLimitHandler(msgKey) {
     };
 }
 
+// Аудит 8 (аудитора), P2: политика сбоя хранилища задана ЯВНО. express-rate-limit
+// при ошибке стора с passOnStoreError:false (дефолт, но фиксируем сознательным
+// выбором) передаёт ошибку в error-handler, а НЕ пропускает запрос без лимита.
+// sendCommand в makeRedisStore маркирует сбой (isSessionStoreFailure) —
+// error-handler отдаёт 503: fail-closed, лимит не обходится (drill 2F).
+const STORE_FAIL_CLOSED = { passOnStoreError: false };
+
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
@@ -47,6 +54,7 @@ const authLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('auth'),
+    ...STORE_FAIL_CLOSED,
     handler: makeRateLimitHandler('rate_limit_auth')
 });
 
@@ -56,6 +64,7 @@ const registerLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('reg'),
+    ...STORE_FAIL_CLOSED,
     handler: makeRateLimitHandler('rate_limit_register')
 });
 
@@ -71,6 +80,7 @@ const forgotLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('forgot'),
+    ...STORE_FAIL_CLOSED,
     handler: makeRateLimitHandler('rate_limit_auth')
 });
 
@@ -80,6 +90,7 @@ const suggestLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('suggest'),
+    ...STORE_FAIL_CLOSED,
     handler: makeRateLimitHandler('rate_limit_suggest')
 });
 
@@ -89,6 +100,7 @@ const apiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: makeRedisStore('api'),
+    ...STORE_FAIL_CLOSED,
     handler: makeRateLimitHandler('rate_limit_generic'),
      // Mounted at /api, so req.path is /csrf rather than /api/csrf.
      skip: (req) => req.path === '/health' || req.path === '/csrf'

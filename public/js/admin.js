@@ -3,11 +3,13 @@ const tabUsersBtn = document.getElementById('tabUsersBtn');
 const tabStatsBtn = document.getElementById('tabStatsBtn');
 const tabCustomCatsBtn = document.getElementById('tabCustomCatsBtn');
 const tabShopBtn = document.getElementById('tabShopBtn');
+const tabOutboxBtn = document.getElementById('tabOutboxBtn');
 const adminCatsSection = document.getElementById('adminCatsSection');
 const adminUsersSection = document.getElementById('adminUsersSection');
 const adminStatsSection = document.getElementById('adminStatsSection');
 const adminCustomCatsSection = document.getElementById('adminCustomCatsSection');
 const adminShopSection = document.getElementById('adminShopSection');
+const adminOutboxSection = document.getElementById('adminOutboxSection');
 
 function setAdminTab(active) {
     const tabs = [
@@ -16,6 +18,7 @@ function setAdminTab(active) {
         { btn: tabStatsBtn,      sec: adminStatsSection },
         { btn: tabCustomCatsBtn, sec: adminCustomCatsSection },
         { btn: tabShopBtn,       sec: adminShopSection },
+        { btn: tabOutboxBtn,     sec: adminOutboxSection },
     ];
     tabs.forEach(({ btn, sec }) => {
         if (!btn || !sec) return;
@@ -45,6 +48,10 @@ if (tabCustomCatsBtn) tabCustomCatsBtn.onclick = () => {
 if (tabShopBtn) tabShopBtn.onclick = () => {
     setAdminTab({ btn: tabShopBtn, sec: adminShopSection });
     if (typeof window._onAdminShopTabOpen === 'function') window._onAdminShopTabOpen();
+};
+if (tabOutboxBtn) tabOutboxBtn.onclick = () => {
+    setAdminTab({ btn: tabOutboxBtn, sec: adminOutboxSection });
+    if (typeof window._onAdminOutboxTabOpen === 'function') window._onAdminOutboxTabOpen();
 };
 
 const _adminModal = document.getElementById('adminModal');

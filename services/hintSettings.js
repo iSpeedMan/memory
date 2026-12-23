@@ -27,7 +27,12 @@ function set(updates, cb) {
     let done = 0;
     let hadErr = null;
     entries.forEach(([key, val]) => {
-        const v = Math.max(0, parseInt(val, 10) || 0);
+        // Верхний кламп (аудит Memcoin-sweep, P3): без него админ-опечатка
+        // вида win_coins_base=3000000000 роняла UPDATE баланса в транзакции
+        // финиша (переполнение INT) — весь финиш откатывался, durable-журнал
+        // ретраил вечно, матчи не записывались. 1 000 000 — щедрый потолок
+        // для всех настраиваемых наград/цен.
+        const v = Math.min(1000000, Math.max(0, parseInt(val, 10) || 0));
         const sql = 'INSERT INTO server_settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)';
         db.run(sql, [key, String(v)], (err) => {
             if (err) hadErr = err;

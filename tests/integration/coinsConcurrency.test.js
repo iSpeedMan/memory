@@ -39,8 +39,9 @@ describe('coin operations under concurrent requests', () => {
         const results = await Promise.all(Array.from({ length: 100 }, claimFixedDaily));
         const user = await get('SELECT coins FROM users WHERE id = ?', [testUserId]);
         expect(results.filter(Boolean)).toHaveLength(1);
-        // 20 coins for the fixed daily bonus + 30 for daily_devotee.
-        expect(user.coins).toBe(10050);
+        // 5 coins (base × серия 1 — единая формула с routes/dailyReward.js)
+        // + 30 for daily_devotee.
+        expect(user.coins).toBe(10035);
     });
 
     test('a shop item is purchased exactly once across 100 requests', async () => {
@@ -51,7 +52,8 @@ describe('coin operations under concurrent requests', () => {
             [testUserId, 'concurrency_item']
         );
         expect(results.filter(result => result.ok)).toHaveLength(1);
-        expect(user.coins).toBe(9900);
+        // 10000 + 35 (daily 5 + achievement 30) − 150 (item) = 9885
+        expect(user.coins).toBe(9885);
         expect(inventory.count).toBe(1);
     });
 

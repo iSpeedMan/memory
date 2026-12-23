@@ -92,6 +92,23 @@ function ensureDir() {
     }
 }
 
+// Аудит 8, P2: fs.writeSync возвращает число ЗАПИСАННЫХ байт — частичная
+// запись (ENOSPC, квота, сбой диска) без проверки оставила бы в журнале
+// УСЕЧЁННУЮ строку, которая при recover() молча пропадала бы как «битая».
+// Пишем циклом до конца буфера; нулевой/невалидный ответ — ошибка (иначе
+// цикл завис). Журнал обязан гарантировать целую строку или явный сбой.
+function writeFull(fd, string) {
+    const buf = Buffer.from(string, 'utf8');
+    let offset = 0;
+    while (offset < buf.length) {
+        const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+        if (!Number.isFinite(written) || written <= 0) {
+            throw new Error(`finishJournal: short write — ${offset}/${buf.length} bytes, writeSync returned ${written}`);
+        }
+        offset += written;
+    }
+}
+
 // Добавление строки: открытый дескриптор + fsync — запись обязана пережить
 // внезапный краш процесса (иначе смысл журнала теряется). Возвращает true/false:
 // сбой записи — не «тихая» деградация, а видимое состояние (status()/ready).
@@ -100,7 +117,7 @@ function appendEntry(entry) {
         ensureDir();
         const fd = fs.openSync(journalFile, 'a');
         try {
-            fs.writeSync(fd, JSON.stringify(entry) + '\n');
+            writeFull(fd, JSON.stringify(entry) + '\n');
             fs.fsyncSync(fd);
         } finally {
             fs.closeSync(fd);
@@ -120,12 +137,23 @@ function rewriteFile(entries) {
         const tmp = journalFile + '.tmp';
         const fd = fs.openSync(tmp, 'w');
         try {
-            for (const e of entries) fs.writeSync(fd, JSON.stringify(e) + '\n');
+            for (const e of entries) writeFull(fd, JSON.stringify(e) + '\n');
             fs.fsyncSync(fd);
         } finally {
             fs.closeSync(fd);
         }
         fs.renameSync(tmp, journalFile);
+        // Аудит 8, P2: rename атомарен внутри ФС, но сама запись каталога о
+        // новом имени файла должна дойти до диска — иначе после пропажи
+        // питания журнал может остаться старым (уже обработанные строки
+        // вернутся; это безопасно благодаря finish_key, но лишняя работа).
+        // Не всякая ФС поддерживает fsync каталога — это не деградация.
+        try {
+            const dirFd = fs.openSync(journalDir, 'r');
+            try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+        } catch (dirErr) {
+            logger.warn({ err: dirErr }, 'finishJournal: directory fsync unsupported — metadata durability best-effort');
+        }
     } catch (err) {
         fileBroken = true;
         logger.error({ err }, 'finishJournal: rewrite failed — journal degraded');
@@ -270,4 +298,4 @@ function pendingCount() {
     return pending.size;
 }
 
-module.exports = { defer, recover, pendingCount, RETRY_DELAYS_MS, status, _forceStateForTest };
+module.exports = { defer, recover, pendingCount, RETRY_DELAYS_MS, status, writeFull, appendEntry, _forceStateForTest };

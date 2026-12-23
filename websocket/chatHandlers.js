@@ -26,6 +26,29 @@ const profanityPatterns = PROFANITY_WORDS.map(word =>
     word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 );
 
+// Аудит WS-sweep (P3): матчер без нормализации обходится нуль-ширинными
+// символами, мягкими переносами и пробелами/пунктуацией между буквами.
+// Нормализованная копия используется ТОЛЬКО для проверки (не для публикации):
+// если мат виден в нормализованной строке, но не пойман regex по оригиналу —
+// сообщение не публикуется вовсе (иначе в чат ушёл бы сырой мат).
+const normalizedPatterns = PROFANITY_WORDS.map(word =>
+    word.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+);
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+
+function normalizeForCensor(text) {
+    return text
+        .toLowerCase()
+        .replace(ZERO_WIDTH_RE, '')
+        .replace(/[^0-9a-zа-яё]/g, '');
+}
+
+function hasCensorBypass(text) {
+    const normalized = normalizeForCensor(text);
+    if (!normalized) return false;
+    return normalizedPatterns.some(p => new RegExp(p, 'i').test(normalized));
+}
+
 function redisChatKey(roomId) {
     return `metro:chat:${roomId}`;
 }
@@ -58,6 +81,14 @@ function getChatUserState(userId) {
     }
     return new Promise((resolve) => {
         db.get('SELECT chat_violations, chat_muted_until, chat_disabled FROM users WHERE id = ?', [userId], (err, row) => {
+            // Аудит WS-sweep (P3): при ошибке БД возвращаем нейтральное
+            // состояние БЕЗ кэширования (_ts: 0 — следующий вызов перечитает
+            // БД). Раньше сбой кэшировался на 30 минут: замученный пользователь
+            // получал полчаса открытого чата, и наоборот.
+            if (err) {
+                logger.warn({ err, userId }, 'chatUserState: db read failed — returning uncached default');
+                return resolve({ violations: 0, mutedUntil: 0, chatDisabled: false, _ts: 0 });
+            }
             const state = {
                 violations:  row?.chat_violations  || 0,
                 mutedUntil:  row?.chat_muted_until || 0,
@@ -79,10 +110,16 @@ function addToChatHistory(roomId, msg) {
     const hist = chatHistory.get(roomId);
     hist.push(msg);
     if (hist.length > CHAT_HISTORY_MAX) hist.shift();
+    persistHistory(roomId, hist);
+}
 
-    if (redis.isAvailable) {
-        redis.set(redisChatKey(roomId), JSON.stringify(hist), { EX: redisChatTtl(roomId) }).catch(() => {});
-    }
+// Аудит WS-sweep (P2): Redis-копия истории синхронизируется не только при
+// новом сообщении, но и при удалении/редактировании — иначе после рестарта
+// процесса getChatHistory поднимал из Redis УДАЛЁННОЕ сообщение (или версию
+// до правки), включая цитируемость через replyTo.
+function persistHistory(roomId, hist) {
+    if (!redis.isAvailable) return;
+    redis.set(redisChatKey(roomId), JSON.stringify(hist), { EX: redisChatTtl(roomId) }).catch(() => {});
 }
 
 async function getChatHistoryData(roomId) {
@@ -177,15 +214,16 @@ function applyProfanityPenalty(socket, session, userState, now) {
 }
 
 function setupChatHandlers(io, socket, session) {
-    let lastChatTime = 0;
-
     async function onSendChat(payload) {
         if (!payload || typeof payload.text !== 'string') return;
         const text = payload.text.trim().substring(0, CHAT_MAX_LEN);
         if (!text) return;
         const now = Date.now();
-        if (now - lastChatTime < CHAT_RATE_MS) return;
-        lastChatTime = now;
+        // Аудит WS-sweep (P2): лимит был per-СОКЕТ (локальная переменная
+        // замыкания) — пять вкладок одного аккаунта давали 5× пропускную
+        // способность для флуда. wsRateLimit ключуется по userId в общем
+        // Redis-сторе, как у всех остальных событий чата.
+        if (!(await wsRateLimit(session.userId, 'sendChat', 1, CHAT_RATE_MS))) return;
 
         const userId   = session.userId;
         const username = session.username || 'Anonymous';
@@ -201,6 +239,13 @@ function setupChatHandlers(io, socket, session) {
             }
 
             const { censored, hasProfanity } = censorText(text);
+            // Аудит WS-sweep (P3): если мат спрятан нуль-ширинными символами
+            // или разделителями, regex по оригиналу его не увидит — публиковать
+            // сырой оригинал нельзя. Не публикуем ничего и считаем нарушением.
+            if (!hasProfanity && hasCensorBypass(text)) {
+                applyProfanityPenalty(socket, session, userState, now);
+                return;
+            }
             if (hasProfanity && applyProfanityPenalty(socket, session, userState, now)) return;
 
             const targetRoom = getSocketRoom(socket);
@@ -250,14 +295,18 @@ function setupChatHandlers(io, socket, session) {
         if (!payload || typeof payload.msgId !== 'string') return;
         const { msgId } = payload;
         const targetRoom = getSocketRoom(socket);
-        const hist = chatHistory.get(targetRoom);
-        if (!hist) return;
+        // Аудит WS-sweep (P2): история берётся через getChatHistoryData —
+        // после рестарта она поднимется из Redis, и удаление сработает
+        // (раньше молча игнорировалось), а сплайс синхронизируется обратно
+        const hist = await getChatHistoryData(targetRoom);
+        if (!hist || !hist.length) return;
         const idx = hist.findIndex(m => m.id === msgId);
         if (idx === -1) return;
         const msg = hist[idx];
         db.get('SELECT is_admin FROM users WHERE id = ?', [session.userId], (err, row) => {
             if (msg.userId !== session.userId && !(row && row.is_admin === 1)) return;
             hist.splice(idx, 1);
+            persistHistory(targetRoom, hist);
             io.to(targetRoom).emit('chatMessageDeleted', { msgId });
         });
     }
@@ -269,15 +318,22 @@ function setupChatHandlers(io, socket, session) {
         const newText = payload.newText.trim().substring(0, CHAT_MAX_LEN);
         if (!newText) return;
         const targetRoom = getSocketRoom(socket);
-        const hist = chatHistory.get(targetRoom);
-        if (!hist) return;
+        const hist = await getChatHistoryData(targetRoom);
+        if (!hist || !hist.length) return;
         const idx = hist.findIndex(m => m.id === msgId);
         if (idx === -1) return;
         const msg = hist[idx];
         if (msg.userId !== session.userId) return;
-        const { censored } = censorText(newText);
+        const { censored, hasProfanity } = censorText(newText);
+        // Обход цензуры при редактировании — правка отклоняется + штраф
+        if (!hasProfanity && hasCensorBypass(newText)) {
+            const userState = await getChatUserState(session.userId);
+            applyProfanityPenalty(socket, session, userState, Date.now());
+            return;
+        }
         msg.text = censored;
         msg.edited = true;
+        persistHistory(targetRoom, hist);
         io.to(targetRoom).emit('chatMessageEdited', { msgId, newText: censored });
     }
 
