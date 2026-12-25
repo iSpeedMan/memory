@@ -10,34 +10,33 @@ const i18n = require('../public/js/i18n.js');
 const router = express.Router();
 
 // Своё место в рейтинге: нужно, когда игрок не попал в топ-10.
-// Игроки без единого рейтингового матча (нет записей в rating_history)
-// вне рейтинга: ответ rating:null — клиент скроет бейдж лиги и строку места
+// Показывает ОБЩИЙ рейтинг (средневзвешенное пер-игровых Elo) — тот же,
+// что в глобальном топе и бейдже лиги в хедере. Игроки без единого
+// рейтингового матча (нет записей в rating_history) вне рейтинга: null.
 router.get('/me', (req, res) => {
     const userId = req.session?.userId;
     if (!userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
     db.get(
-        `SELECT COALESCE(rating, 1500) AS rating, COALESCE(peak_rating, 1500) AS peak,
-                COALESCE(rating_games, 0) AS games, is_admin,
-                EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = users.id) AS rated
-         FROM users WHERE id = ?`,
+        'SELECT is_admin, EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = users.id) AS rated FROM users WHERE id = ?',
         [userId],
         (err, row) => {
             if (err || !row || Number(row.is_admin) === 1 || !Number(row.rated)) return res.json({ rating: null });
-            db.get(
-                `SELECT COUNT(*) + 1 AS rank FROM users u
-                 WHERE u.is_admin = 0 AND COALESCE(u.rating, 1500) > ?
-                   AND EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = u.id)`,
-                [row.rating], (e2, r2) => {
-                    const lg = ratingService.getLeague(row.rating);
+            ratingService.getOverallRating(userId, (e1, ov) => {
+                if (e1 || !ov) return res.json({ rating: null });
+                const rankSql = `SELECT COUNT(*) + 1 AS rank FROM users u2
+                     ${ratingService.overallJoin('u2', 'gr2')}
+                     WHERE u2.is_admin = 0 AND ${ratingService.overallExpr('u2', 'gr2')} > ?
+                       AND EXISTS (SELECT 1 FROM rating_history rh2 WHERE rh2.user_id = u2.id)`;
+                db.get(rankSql, [ov.rating], (e2, r2) => {
                     res.json({
-                        rating: row.rating,
-                        peak: row.peak,
-                        games: row.games,
+                        rating: ov.rating,
+                        games: ov.games,
                         rank: e2 ? null : (r2?.rank || 1),
-                        leagueKey: lg.key,
-                        leagueEmoji: lg.emoji
+                        leagueKey: ov.leagueKey,
+                        leagueEmoji: ov.leagueEmoji
                     });
                 });
+            });
         }
     );
 });
@@ -50,11 +49,14 @@ router.get('/history', (req, res) => {
     let limit = parseInt(req.query.limit, 10);
     if (!Number.isFinite(limit) || limit < 1) limit = 20;
     if (limit > 50) limit = 50;
-    // Последние рейтинговые матчи игрока: дельта, новый рейтинг, итог, соперник
+    // Последние рейтинговые матчи игрока: дельта, новый рейтинг, итог, соперник.
+    // gameType — какой игрой набрана дельта (NULL = «Память»); клиент рисует
+    // бейдж игры, общий таймлайн читабелен
     db.all(
         // Аудит 7: limit вычисляется parseInt'ом и клампится выше; плейсхолдер —
         // чтобы шаблон числа в SQL-тексте не появлялся в принципе.
         `SELECT rh.delta, rh.new_rating AS newRating, rh.result, rh.created_at AS at,
+                rh.game_type AS gameType,
                 u.username AS opponentName, u.avatar AS opponentAvatar
          FROM rating_history rh
          LEFT JOIN users u ON u.id = rh.opponent_id
@@ -69,6 +71,7 @@ router.get('/history', (req, res) => {
     );
 });
 
+// Поиск игроков по общему рейтингу (та же величина, что в топе и бейдже)
 router.get('/search', (req, res) => {
     const userId = req.session?.userId;
     if (!userId) return res.status(401).json({ error: i18n.t('not_authorized', getLang(req)) });
@@ -78,12 +81,15 @@ router.get('/search', (req, res) => {
     // а синтаксис ESCAPE различается между диалектами SQL
     q = q.replace(/[%_\\]/g, '');
     if (!q) return res.json([]);
+    const overall = ratingService.overallExpr('u', 'gr');
     db.all(
-        `SELECT username, avatar, COALESCE(rating, 1500) AS rating,
+        `SELECT u.username, u.avatar, ${overall} AS rating,
                 (SELECT COUNT(*) + 1 FROM users u2
-                  WHERE u2.is_admin = 0 AND COALESCE(u2.rating, 1500) > u.rating
+                  ${ratingService.overallJoin('u2', 'gr2')}
+                  WHERE u2.is_admin = 0 AND ${ratingService.overallExpr('u2', 'gr2')} > ${overall}
                     AND EXISTS (SELECT 1 FROM rating_history rh2 WHERE rh2.user_id = u2.id)) AS rank
          FROM users u
+         ${ratingService.overallJoin()}
          WHERE u.is_admin = 0 AND LOWER(u.username) LIKE LOWER(?)
            AND EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = u.id)
          ORDER BY rating DESC, username ASC

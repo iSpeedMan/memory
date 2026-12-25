@@ -97,8 +97,38 @@ function getCategoryEmojis(safeCategory, callback) {
     });
 }
 
-function getPlayerStats(userId, callback) {
+// Статистика для оверлея перед матчем. gameType — опционально (совместимость:
+// (userId, cb) = память): рейтинг и PvP-статистика берутся в разрезе ИГРЫ,
+// которая сейчас начинается — у сапёра своя лестница, у памяти своя.
+function getPlayerStats(userId, gameTypeOrCb, maybeCb) {
+    const gameType = typeof gameTypeOrCb === 'function' ? null : gameTypeOrCb;
+    const callback = typeof gameTypeOrCb === 'function' ? gameTypeOrCb : maybeCb;
     if (!userId || userId === 'bot_cpu') return callback({ total: 0, wins: 0, winRate: 0, streak: 0 });
+    const withLeague = (base) => {
+        // Лига для оверлея считается от рейтинга ИГРЫ; админ вне рейтинга
+        if (base.rating != null) {
+            const lg = ratingService.getLeague(base.rating);
+            base.leagueKey = lg.key;
+            base.leagueEmoji = lg.emoji;
+        }
+        callback(base);
+    };
+    if (gameType && gameType !== 'memory') {
+        // Пер-игровой рейтинг; PvP-статистика — тоже в разрезе игры
+        ratingService.getPlayerRatingInGame(userId, gameType, (_, r) => {
+            getUserPvpStats(userId, gameType, (e1, pvp) => {
+                const total = (pvp && pvp.total) ? Number(pvp.total) : 0;
+                const wins = (pvp && pvp.wins) ? Number(pvp.wins) : 0;
+                withLeague({
+                    total, wins,
+                    winRate: total > 0 ? Math.round(wins / total * 100) : 0,
+                    streak: 0,
+                    rating: r ? r.rating : null,
+                });
+            });
+        });
+        return;
+    }
     getUserPvpStats(userId, (err, stats) => {
         const total = (stats && stats.total) ? Number(stats.total) : 0;
         const wins = (stats && stats.wins) ? Number(stats.wins) : 0;
@@ -106,15 +136,9 @@ function getPlayerStats(userId, callback) {
         db.get('SELECT COALESCE(win_streak, 0) AS streak, COALESCE(rating, 1500) AS rating, is_admin FROM users WHERE id = ?', [userId], (err2, row) => {
             if (!err2 && row) {
                 base.streak = Number(row.streak) || 0;
-                // Рейтинг и лига для VS-оверлея; админ вне рейтинга
-                if (Number(row.is_admin) !== 1) {
-                    base.rating = Number(row.rating) || 1500;
-                    const lg = ratingService.getLeague(base.rating);
-                    base.leagueKey = lg.key;
-                    base.leagueEmoji = lg.emoji;
-                }
+                if (Number(row.is_admin) !== 1) base.rating = Number(row.rating) || 1500;
             }
-            callback(base);
+            withLeague(base);
         });
     });
 }
@@ -152,7 +176,8 @@ function closeRoom(io, roomId, reason = 'opponent_left', leaverId = null) {
         if (leaverId && room && room.status === 'playing' && !room.isBotMatch && !room.finishing) {
             const opponent = room.players.find(p => p.id !== leaverId && !p.isBot);
             if (opponent) {
-                require('../../services/ratingService').applyAbandonLoss(leaverId, opponent.id, (err) => {
+                // Elo абандона — в рейтинг ИГРЫ комнаты (пер-игровые рейтинги)
+                require('../../services/ratingService').applyAbandonLoss(leaverId, opponent.id, room.gameType, (err) => {
                     if (err) {
                         const logger = require('../../utils/logger');
                         logger.warn({ err, leaverId }, 'abandon rating loss failed');

@@ -9,6 +9,7 @@ const root       = path.resolve(__dirname, '..');
 const publicDir  = path.join(root, 'public');
 const distDir    = path.join(root, 'dist');
 const jsDir      = path.join(publicDir, 'js');
+const gamesDir   = path.join(jsDir, 'games'); // клиентские модули игр (js/games/<type>.js)
 const localesDir = path.join(publicDir, 'locales');
 const cssDir     = path.join(publicDir, 'css');
 
@@ -35,8 +36,10 @@ const JS_ENTRIES = [
     { dir: jsDir, file: 'admin.js' },
     { dir: jsDir, file: 'admin-shop.js' },
     { dir: jsDir, file: 'game.js' },
-    { dir: jsDir, file: 'hints.js' },
-    { dir: jsDir, file: 'local-game.js' },
+    { dir: jsDir, file: 'coins.js' },
+    { dir: gamesDir, file: 'memory.js' },
+    { dir: gamesDir, file: 'mines.js' },
+    { dir: gamesDir, file: 'memory-local.js' },
     { dir: jsDir, file: 'lobby-shop.js' },
 ];
 
@@ -143,10 +146,10 @@ async function build() {
     );
     html = html.replace(/\n?\s*<link rel="stylesheet" href="css\/shop\.css">/, '');
 
-    // Заменяем ВСЕ script-теги (от socket.io до local-game.js) на 2: socket.io + бандл.
+    // Заменяем ВСЕ script-теги (от socket.io до games/memory-local.js) на 2: socket.io + бандл.
     // [^>]* в якоре — чтобы атрибуты вроде defer не ломали замену молча.
     html = html.replace(
-        /<script src="\/socket\.io\/socket\.io\.js"[^>]*><\/script>[\s\S]*?<script src="js\/local-game\.js"><\/script>/,
+        /<script src="\/socket\.io\/socket\.io\.js"[^>]*><\/script>[\s\S]*?<script src="js\/games\/memory-local\.js"[^>]*><\/script>/,
         `<script src="/socket.io/socket.io.js" defer></script>\n    <script src="/${bundleName}" defer></script>`
     );
 

@@ -43,7 +43,7 @@ async function loadHintSettings() {
         const res = await fetch('/api/admin/hint-settings');
         if (!res.ok) return;
         const cfg = await res.json();
-        const fields = ['hint_limit', 'hint_cost_reveal_one', 'hint_cost_reveal_pair', 'hint_cost_extra_turn', 'win_coins_base', 'suggest_cat_cost', 'daily_base_reward'];
+        const fields = ['hint_limit', 'hint_cost_reveal_one', 'hint_cost_reveal_pair', 'hint_cost_extra_turn', 'hint_cost_ms_safe', 'hint_cost_ms_mine', 'win_coins_base', 'suggest_cat_cost', 'daily_base_reward'];
         fields.forEach(key => {
             const el = document.getElementById('adminHint_' + key);
             if (el) el.value = cfg[key] ?? '';
@@ -54,7 +54,7 @@ async function loadHintSettings() {
 const saveHintSettingsBtn = document.getElementById('saveHintSettingsBtn');
 if (saveHintSettingsBtn) {
     saveHintSettingsBtn.addEventListener('click', async () => {
-        const fields = ['hint_limit', 'hint_cost_reveal_one', 'hint_cost_reveal_pair', 'hint_cost_extra_turn'];
+        const fields = ['hint_limit', 'hint_cost_reveal_one', 'hint_cost_reveal_pair', 'hint_cost_extra_turn', 'hint_cost_ms_safe', 'hint_cost_ms_mine'];
         const body = {};
         fields.forEach(key => {
             const el = document.getElementById('adminHint_' + key);

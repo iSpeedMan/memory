@@ -18,6 +18,9 @@ if (startBotGameBtn) {
             showRejoinBlockBanner();
             return;
         }
+        // Тип игры (контракт §2): у сапёра категория не применяется —
+        // сервер её проигнорирует (parseConfig модуля фиксирует 'mines')
+        const gameType = (document.getElementById('botGameType') || {}).value || 'memory';
         let selectedCategory = document.getElementById('botCategory').value;
         const difficulty = document.getElementById('botDifficulty').value;
         const gridSize = parseInt(document.getElementById('botGridSize') ? document.getElementById('botGridSize').value : '6', 10) || 6;
@@ -27,9 +30,34 @@ if (startBotGameBtn) {
         }
         const isPrivate = document.getElementById('botPrivate') ? document.getElementById('botPrivate').checked : false;
         hideBotError();
-        window.socket.emit('createBotRoom', { category: selectedCategory, difficulty, gridSize, isPrivate });
+        window.socket.emit('createBotRoom', { category: selectedCategory, difficulty, gridSize, isPrivate, gameType });
     };
 }
+
+// Сетки бот-таба зависят от типа игры (память 4/6/8, сапёр 8/10/12);
+// категория эмотивов у сапёра не применяется — строка скрывается
+function applyBotGameTypeUi() {
+    const gt = (document.getElementById('botGameType') || {}).value || 'memory';
+    const grids = gt === 'mines'
+        ? [['8', 'grid_mines_8x8'], ['10', 'grid_mines_10x10'], ['12', 'grid_mines_12x12']]
+        : [['4', 'grid_4x4'], ['6', 'grid_6x6'], ['8', 'grid_8x8']];
+    const select = document.getElementById('botGridSize');
+    if (select) {
+        select.innerHTML = '';
+        grids.forEach(([v, key]) => {
+            const o = document.createElement('option');
+            o.value = v;
+            o.textContent = window.t ? window.t(key) : v;
+            select.appendChild(o);
+        });
+        select.value = gt === 'mines' ? '8' : '6';
+    }
+    const catRow = document.getElementById('botCategoryRow');
+    if (catRow) catRow.classList.toggle('hidden', gt !== 'memory');
+}
+const _botGameTypeSel = document.getElementById('botGameType');
+if (_botGameTypeSel) _botGameTypeSel.addEventListener('change', applyBotGameTypeUi);
+applyBotGameTypeUi();
 
 window.socket.on('botRoomThrottle', (data) => {
     const seconds = data.remainingSeconds || 60;

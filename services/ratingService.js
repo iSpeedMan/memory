@@ -3,6 +3,12 @@
 // Серии побед/поражений усиливают дельту (+10% за шаг, кап +25%).
 // Повторный соперник в течение 3 часов — эффект матча ×0.25 (анти-фарм).
 // Бот-матчи рейтинг не трогают вовсе; матчи с админом «вне конкурса».
+//
+// Пер-игровые рейтинги: у каждой соревновательной игры свой Elo. «Память»
+// хранит его исторически в колонках users.rating* (NULL/undefined gameType =
+// память — поведение прежнее), остальные игры — в user_game_ratings
+// (миграция 009). Общий рейтинг (бейдж в хедере, глобальный топ) —
+// вычисляемое средневзвешенное по числу матчей значение пер-игровых.
 'use strict';
 
 const db = require('../db');
@@ -60,7 +66,11 @@ const RESULT_LABEL = { 1: 'win', 0.5: 'draw', 0: 'loss' };
 // одним коммитом (аудит P2: согласованность завершения матча).
 // Возвращает null (участник не найден), { skipped: true } (админ — вне конкурса)
 // или { farmApplied, players: { [id]: {...} } }.
-async function applyMatchInTx(tx, p1Id, p1Score, p2Id, p2Score) {
+//
+// gameType — какая игра сыграла матч: 'memory'/undefined → колонки users
+// (историческое хранение, поведение прежнее); остальное → user_game_ratings.
+async function applyMatchInTx(tx, p1Id, p1Score, p2Id, p2Score, gameType) {
+    if (!isCoreRating(gameType)) return applyPerGameMatchInTx(tx, gameType, p1Id, p1Score, p2Id, p2Score);
     if (!p1Id || !p2Id || p1Id === 'bot_cpu' || p2Id === 'bot_cpu') return null;
     const sel = `SELECT id, username, is_admin,
             COALESCE(rating, ${BASE_RATING}) AS rating,
@@ -107,69 +117,143 @@ async function applyMatchInTx(tx, p1Id, p1Score, p2Id, p2Score) {
     const out = {};
     const now = Date.now();
     for (const pl of players) {
-        // Счёт соперника берём из явно переданного oppScore:
-        // pl.opp — строка users из БД, поля score у неё нет
-        // (раньше сравнение с undefined делало проигравшими ОБОИХ)
-        const s = pl.score > pl.oppScore ? 1 : (pl.score === pl.oppScore ? 0.5 : 0);
-        const win = s === 1, loss = s === 0;
-        // Серия учитывается ПОСЛЕ текущего матча: победа при
-        // серии 2 даёт ×1.1, при серии 3 — ×1.2, с 4-й — кап ×1.25
-        const newW = win ? pl.row.wstreak + 1 : 0;
-        const newL = loss ? pl.row.lstreak + 1 : 0;
-        const streakLen = win ? newW : (loss ? newL : 0);
-        const mult = (win || loss) ? _streakMult(streakLen) : 1;
-        const K = _kFactor(pl.row.rating_games);
-        const exp = _expected(pl.row.rating, pl.opp.rating);
-        let delta = Math.round(K * mult * (farmApplied ? FARM_MULT : 1) * (s - exp));
-        // Победа/поражение не должны исчезать из-за округления
-        if (delta === 0 && win) delta = 1;
-        if (delta === 0 && loss) delta = -1;
-        const newRating = Math.max(MIN_RATING, pl.row.rating + delta);
-        const realDelta = newRating - pl.row.rating;
+        const c = _eloCalc(pl.row, pl.opp, pl.score, pl.oppScore, farmApplied);
         // Пик обновляем готовым значением: скалярная MAX(a,b) в SQL —
         // диалект SQLite, MariaDB принимает только агрегатную MAX,
         // из-за чего весь UPDATE (и транзакция) падал с ошибкой синтаксиса
-        const newPeak = Math.max(pl.row.peak, newRating);
         await tx.run(
             `UPDATE users SET rating = ?, rating_games = rating_games + 1,
                 rating_win_streak = ?, rating_loss_streak = ?,
                 peak_rating = ?
              WHERE id = ?`,
-            [newRating, newW, newL, newPeak, pl.row.id]
+            [c.newRating, c.newW, c.newL, c.newPeak, pl.row.id]
         );
         await tx.run(
             'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [pl.row.id, pl.opp.id, realDelta, newRating, RESULT_LABEL[s], now]
+            [pl.row.id, pl.opp.id, c.realDelta, c.newRating, RESULT_LABEL[c.s], now]
         );
-        const lg = getLeague(newRating);
-        const outRow = {
-            old: pl.row.rating,
-            new: newRating,
-            delta: realDelta,
-            winStreak: newW,
-            leagueKey: lg.key,
-            leagueEmoji: lg.emoji,
-        };
-        // Пересечение границы лиг — клиент покажет поздравление/понижение
-        const oldLg = getLeague(pl.row.rating);
-        if (oldLg.key !== lg.key) {
-            outRow.leagueChanged = {
-                direction: newRating > pl.row.rating ? 'up' : 'down',
-                from: { key: oldLg.key, emoji: oldLg.emoji },
-                to: { key: lg.key, emoji: lg.emoji },
-            };
-        }
-        out[String(pl.row.id)] = outRow;
+        out[String(pl.row.id)] = c.outRow;
     }
     return { farmApplied, players: out };
+}
+
+// Пер-игровой Elo (user_game_ratings): та же математика, другое хранилище.
+// Строки участников создаются на первом рейтинговом матче (INSERT IGNORE
+// сериализует два параллельных «первых матча» на одном игроке — затем оба
+// читают строку под FOR UPDATE).
+async function applyPerGameMatchInTx(tx, gameType, p1Id, p1Score, p2Id, p2Score) {
+    if (!p1Id || !p2Id || p1Id === 'bot_cpu' || p2Id === 'bot_cpu') return null;
+    // Админ-чек ДО создания строк: админ вне конкурса — строки per-game
+    // рейтинга ему не нужны. Оба участника должны существовать в users
+    const admRows = await tx.all('SELECT id, is_admin FROM users WHERE id IN (?, ?)', [p1Id, p2Id]);
+    if (!admRows || admRows.length < 2) return null;
+    if (admRows.some(r => Number(r.is_admin) === 1)) return { skipped: true };
+    await tx.run('INSERT IGNORE INTO user_game_ratings (user_id, game_type) VALUES (?, ?)', [p1Id, gameType]);
+    await tx.run('INSERT IGNORE INTO user_game_ratings (user_id, game_type) VALUES (?, ?)', [p2Id, gameType]);
+    const sel = `SELECT g.user_id AS id, g.rating, g.rating_games,
+            g.rating_win_streak AS wstreak, g.rating_loss_streak AS lstreak,
+            g.peak_rating AS peak, u.is_admin
+         FROM user_game_ratings g JOIN users u ON u.id = g.user_id
+         WHERE (g.user_id = ? AND g.game_type = ?) OR (g.user_id = ? AND g.game_type = ?)
+         ORDER BY g.user_id FOR UPDATE`;
+    const rows = await tx.all(sel, [p1Id, gameType, p2Id, gameType]);
+    const byId = {};
+    (rows || []).forEach(r => { byId[String(r.id)] = r; });
+    const P1 = byId[String(p1Id)], P2 = byId[String(p2Id)];
+    if (!P1 || !P2) return null;
+    // (админ отсеян выше, до создания строк)
+
+    // Анти-фарм в рамках ОДНОЙ игры: фильтр по game_type (у core-пути записи
+    // NULL — память; пер-игровые не должны усиливать анти-фарм друг друга)
+    let farmApplied = false;
+    try {
+        const cutoff = Date.now() - FARM_WINDOW_MS;
+        const farmRow = await tx.get(
+            'SELECT id FROM rating_history WHERE created_at > ? AND game_type = ? AND ((user_id = ? AND opponent_id = ?) OR (user_id = ? AND opponent_id = ?)) LIMIT 1',
+            [cutoff, gameType, P1.id, P2.id, P2.id, P1.id]
+        );
+        farmApplied = !!farmRow;
+    } catch (e2) {
+        logger.warn({ err: e2 }, 'per-game rating farm-check failed');
+    }
+    const players = [
+        { row: P1, score: p1Score, oppScore: p2Score, opp: P2 },
+        { row: P2, score: p2Score, oppScore: p1Score, opp: P1 },
+    ];
+    const out = {};
+    const now = Date.now();
+    for (const pl of players) {
+        const c = _eloCalc(pl.row, pl.opp, pl.score, pl.oppScore, farmApplied);
+        await tx.run(
+            `UPDATE user_game_ratings SET rating = ?, rating_games = rating_games + 1,
+                rating_win_streak = ?, rating_loss_streak = ?, peak_rating = ?, updated_at = ?
+             WHERE user_id = ? AND game_type = ?`,
+            [c.newRating, c.newW, c.newL, c.newPeak, now, pl.row.id, gameType]
+        );
+        await tx.run(
+            'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at, game_type) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [pl.row.id, pl.opp.id, c.realDelta, c.newRating, RESULT_LABEL[c.s], now, gameType]
+        );
+        out[String(pl.row.id)] = c.outRow;
+    }
+    return { farmApplied, players: out };
+}
+
+// Чистая математика Elo для одного участника (без записи в хранилище) —
+// общая для core-пути (users) и пер-игрового (user_game_ratings).
+// Счёт соперника берём из явно переданного oppScore: pl.opp — строка БД,
+// поля score у неё нет (раньше сравнение с undefined делало проигравшими ОБОИХ)
+function _eloCalc(row, opp, score, oppScore, farmApplied) {
+    const s = score > oppScore ? 1 : (score === oppScore ? 0.5 : 0);
+    const win = s === 1, loss = s === 0;
+    // Серия учитывается ПОСЛЕ текущего матча: победа при
+    // серии 2 даёт ×1.1, при серии 3 — ×1.2, с 4-й — кап ×1.25
+    const newW = win ? row.wstreak + 1 : 0;
+    const newL = loss ? row.lstreak + 1 : 0;
+    const streakLen = win ? newW : (loss ? newL : 0);
+    const mult = (win || loss) ? _streakMult(streakLen) : 1;
+    const K = _kFactor(row.rating_games);
+    const exp = _expected(row.rating, opp.rating);
+    let delta = Math.round(K * mult * (farmApplied ? FARM_MULT : 1) * (s - exp));
+    // Победа/поражение не должны исчезать из-за округления
+    if (delta === 0 && win) delta = 1;
+    if (delta === 0 && loss) delta = -1;
+    const newRating = Math.max(MIN_RATING, row.rating + delta);
+    const realDelta = newRating - row.rating;
+    const newPeak = Math.max(row.peak, newRating);
+    const lg = getLeague(newRating);
+    const outRow = {
+        old: row.rating,
+        new: newRating,
+        delta: realDelta,
+        winStreak: newW,
+        leagueKey: lg.key,
+        leagueEmoji: lg.emoji,
+    };
+    // Пересечение границы лиг — клиент покажет поздравление/понижение
+    const oldLg = getLeague(row.rating);
+    if (oldLg.key !== lg.key) {
+        outRow.leagueChanged = {
+            direction: newRating > row.rating ? 'up' : 'down',
+            from: { key: oldLg.key, emoji: oldLg.emoji },
+            to: { key: lg.key, emoji: lg.emoji },
+        };
+    }
+    return { s, newW, newL, newRating, realDelta, newPeak, outRow };
+}
+
+// Рейтинг памяти (NULL gameType) живёт в users; остальные — per-game
+function isCoreRating(gameType) {
+    return !gameType || gameType === 'memory';
 }
 
 // Применяет результат PvP-матча к обоим игрокам атомарно (транзакция):
 // обновляет rating/серии/peak и пишет две записи в rating_history.
 // callback(err, result), где result = { farmApplied, players: { [id]: {...} } }
 // или { skipped: true }, если матч нерейтинговый (админ/нет пользователя).
-function applyMatch(p1Id, p1Score, p2Id, p2Score, callback) {
-    db.transaction(tx => applyMatchInTx(tx, p1Id, p1Score, p2Id, p2Score))
+// gameType — опционально: игра матча (по умолчанию «Память»).
+function applyMatch(p1Id, p1Score, p2Id, p2Score, callback, gameType) {
+    db.transaction(tx => applyMatchInTx(tx, p1Id, p1Score, p2Id, p2Score, gameType))
         .then(res => callback(null, res))
         .catch(e3 => {
             logger.warn({ err: e3 }, 'rating applyMatch failed');
@@ -179,8 +263,12 @@ function applyMatch(p1Id, p1Score, p2Id, p2Score, callback) {
 
 // Абандон живого PvP-матча = поражение покидавшего (полный K, без фарм-множителя).
 // Соперник ничего не получает — иначе согласованный дисконнект фармил бы рейтинг.
-function applyAbandonLoss(leaverId, opponentId, callback) {
+// gameType — опционально (совместимость: старые вызовы (…, callback) = память).
+function applyAbandonLoss(leaverId, opponentId, a, b) {
+    const gameType = typeof a === 'function' ? null : a;
+    const callback = typeof a === 'function' ? a : b;
     if (!leaverId || leaverId === 'bot_cpu') return callback(null, null);
+    if (!isCoreRating(gameType)) return applyPerGameAbandonLoss(leaverId, opponentId, gameType, callback);
     const sel = `SELECT id, is_admin,
             COALESCE(rating, ${BASE_RATING}) AS rating,
             COALESCE(rating_games, 0) AS rating_games,
@@ -231,6 +319,59 @@ function applyAbandonLoss(leaverId, opponentId, callback) {
     });
 }
 
+// Пер-игровой абандон-луз: та же математика, хранилище — user_game_ratings
+function applyPerGameAbandonLoss(leaverId, opponentId, gameType, callback) {
+    db.transaction(async (tx) => {
+        // Админ-чек ДО создания строк: админ вне конкурса — строку не создаём;
+        // лузер должен существовать в users
+        const admRows = await tx.all('SELECT id, is_admin FROM users WHERE id IN (?, ?)', [leaverId, opponentId || leaverId]);
+        const L0 = (admRows || []).find(r => String(r.id) === String(leaverId));
+        if (!L0 || admRows.some(r => Number(r.is_admin) === 1)) return { skipped: true };
+        await tx.run('INSERT IGNORE INTO user_game_ratings (user_id, game_type) VALUES (?, ?)', [leaverId, gameType]);
+        const sel = `SELECT g.user_id AS id, g.rating, g.rating_games,
+                g.rating_loss_streak AS lstreak, u.is_admin
+             FROM user_game_ratings g JOIN users u ON u.id = g.user_id
+             WHERE g.user_id IN (?, ?) AND g.game_type = ?
+             ORDER BY g.user_id FOR UPDATE`;
+        const rows = await tx.all(sel, [leaverId, opponentId || leaverId, gameType]);
+        const byId = {};
+        (rows || []).forEach(r => { byId[String(r.id)] = r; });
+        const L = byId[String(leaverId)];
+        const O = opponentId ? byId[String(opponentId)] : null;
+        // (админ отсеян выше, до создания строки)
+        if (!L) return { skipped: true };
+        const K = _kFactor(L.rating_games);
+        const exp = O ? _expected(L.rating, O.rating) : 0.5;
+        const newL = L.lstreak + 1;
+        const delta = -Math.max(1, Math.round(K * _streakMult(newL) * exp));
+        const newRating = Math.max(MIN_RATING, L.rating + delta);
+        await tx.run(
+            'UPDATE user_game_ratings SET rating = ?, rating_games = rating_games + 1, rating_win_streak = 0, rating_loss_streak = ?, updated_at = ? WHERE user_id = ? AND game_type = ?',
+            [newRating, newL, Date.now(), L.id, gameType]
+        );
+        await tx.run(
+            'INSERT INTO rating_history (user_id, opponent_id, delta, new_rating, result, created_at, game_type) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [L.id, O ? O.id : null, newRating - L.rating, newRating, 'abandon', Date.now(), gameType]
+        );
+        return {
+            old: L.rating, new: newRating, delta: newRating - L.rating,
+            leagueChanged: (() => {
+                const oldLg = getLeague(L.rating);
+                const newLg = getLeague(newRating);
+                if (oldLg.key === newLg.key) return null;
+                return {
+                    direction: 'down',
+                    from: { key: oldLg.key, emoji: oldLg.emoji },
+                    to: { key: newLg.key, emoji: newLg.emoji },
+                };
+            })(),
+        };
+    }).then(res => callback(null, res)).catch(e2 => {
+        logger.warn({ err: e2 }, 'per-game rating applyAbandonLoss failed');
+        callback(e2, null);
+    });
+}
+
 // Рейтинг конкретного пользователя (null для админа — он вне рейтинга)
 function getRatingForUser(userId, callback) {
     if (!userId) return callback(null, null);
@@ -246,6 +387,108 @@ function getRatingForUser(userId, callback) {
             callback(null, { rating: row.rating, peak: row.peak, games: row.games, leagueKey: lg.key, leagueEmoji: lg.emoji });
         }
     );
+}
+
+// Рейтинг пользователя в КОНКРЕТНОЙ игре (оверлей перед матчем): память —
+// users, остальные — user_game_ratings. Неигравший в игре — null.
+function getPlayerRatingInGame(userId, gameType, callback) {
+    if (!userId) return callback(null, null);
+    if (isCoreRating(gameType)) return getRatingForUser(userId, callback);
+    db.get(
+        `SELECT g.rating, g.peak_rating AS peak, g.rating_games AS games, u.is_admin
+         FROM user_game_ratings g JOIN users u ON u.id = g.user_id
+         WHERE g.user_id = ? AND g.game_type = ?`,
+        [userId, gameType],
+        (err, row) => {
+            if (err || !row || Number(row.is_admin) === 1) return callback(null, null);
+            const lg = getLeague(row.rating);
+            callback(null, { rating: row.rating, peak: row.peak, games: row.games, leagueKey: lg.key, leagueEmoji: lg.emoji });
+        }
+    );
+}
+
+// ОБЩИЙ рейтинг: средневзвешенное по числу матчей значение пер-игровых
+// рейтингов (память — из users с весом rating_games; остальные — из
+// user_game_ratings). Ни одной игры → база 1500. Для отображения в
+// «статике глобальной» и иконки рейтинга (бейдж лиги в хедере).
+function getOverallRating(userId, callback) {
+    if (!userId) return callback(null, null);
+    db.get(
+        `SELECT u.is_admin,
+                COALESCE(u.rating, ${BASE_RATING}) AS mem_rating,
+                COALESCE(u.rating_games, 0) AS mem_games,
+                (SELECT COALESCE(SUM(g.rating * g.rating_games), 0)
+                    FROM user_game_ratings g WHERE g.user_id = u.id AND g.rating_games > 0) AS wsum,
+                (SELECT COALESCE(SUM(g.rating_games), 0)
+                    FROM user_game_ratings g WHERE g.user_id = u.id AND g.rating_games > 0) AS wcnt
+         FROM users u WHERE u.id = ?`,
+        [userId],
+        (err, row) => {
+            if (err || !row || Number(row.is_admin) === 1) return callback(null, null);
+            const games = Number(row.mem_games) + Number(row.wcnt);
+            const rating = games > 0
+                ? Math.round((Number(row.mem_games) * Number(row.mem_rating) + Number(row.wsum)) / games)
+                : BASE_RATING;
+            const lg = getLeague(rating);
+            callback(null, { rating, games, leagueKey: lg.key, leagueEmoji: lg.emoji });
+        }
+    );
+}
+
+// Пер-игровые рейтинги для профиля: память всегда (флагманская игра),
+// остальные — только если пользователь в них играл
+function getPerGameRatings(userId, callback) {
+    if (!userId) return callback(null, []);
+    db.get(
+        `SELECT COALESCE(rating, ${BASE_RATING}) AS rating,
+                COALESCE(peak_rating, ${BASE_RATING}) AS peak,
+                COALESCE(rating_games, 0) AS games, is_admin
+         FROM users WHERE id = ?`,
+        [userId],
+        (err, u) => {
+            if (err || !u || Number(u.is_admin) === 1) return callback(null, []);
+            db.all(
+                `SELECT game_type, rating, peak_rating AS peak, rating_games AS games
+                 FROM user_game_ratings WHERE user_id = ? AND rating_games > 0
+                 ORDER BY rating_games DESC`,
+                [userId],
+                (e2, rows) => {
+                    if (e2) return callback(e2, []);
+                    const list = [{ gameType: 'memory', rating: Number(u.rating), peak: Number(u.peak), games: Number(u.games) }];
+                    (rows || []).forEach(r => list.push({
+                        gameType: r.game_type, rating: Number(r.rating), peak: Number(r.peak), games: Number(r.games)
+                    }));
+                    list.forEach(x => {
+                        const lg = getLeague(x.rating);
+                        x.leagueKey = lg.key;
+                        x.leagueEmoji = lg.emoji;
+                    });
+                    callback(null, list);
+                }
+            );
+        }
+    );
+}
+
+// SQL-фрагменты ОБЩЕГО рейтинга для топов/поиска/бейджа: JOIN даёт агрегаты
+// пер-игровых рейтингов, выражение — средневзвешенное по числу матчей.
+// Алиасы параметризованы: один и тот же запрос нужен с разными алиасами
+// (внешний users и подзапрос ранга в /me, /search).
+function overallExpr(u = 'u', gr = 'gr') {
+    return `CASE WHEN (COALESCE(${u}.rating_games, 0) + COALESCE(${gr}.wcnt, 0)) > 0
+        THEN ROUND((COALESCE(${u}.rating_games, 0) * COALESCE(${u}.rating, 1500) + COALESCE(${gr}.wsum, 0))
+             / (COALESCE(${u}.rating_games, 0) + COALESCE(${gr}.wcnt, 0)))
+        ELSE 1500 END`;
+}
+function overallPeakExpr(u = 'u', gr = 'gr') {
+    return `GREATEST(COALESCE(${u}.peak_rating, 1500), COALESCE(${gr}.maxpeak, 0))`;
+}
+function overallJoin(u = 'u', gr = 'gr') {
+    return `LEFT JOIN (
+        SELECT user_id, SUM(rating * rating_games) AS wsum, SUM(rating_games) AS wcnt,
+               MAX(peak_rating) AS maxpeak
+        FROM user_game_ratings WHERE rating_games > 0 GROUP BY user_id
+    ) ${gr} ON ${gr}.user_id = ${u}.id`;
 }
 
 // Полный сброс: рейтинг всех игроков (кроме админа) становится 1500,
@@ -276,5 +519,11 @@ module.exports = {
     applyMatchInTx,
     applyAbandonLoss,
     getRatingForUser,
+    getPlayerRatingInGame,
+    getOverallRating,
+    getPerGameRatings,
+    overallExpr,
+    overallPeakExpr,
+    overallJoin,
     resetAllRatings,
 };

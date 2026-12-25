@@ -146,7 +146,8 @@ describe('closeRoom (реальный) — guard идущего финиша', (
         deleteRoom.mockReturnValue(true);
         const io = { to: jest.fn(() => ({ emit: jest.fn() })), emit: jest.fn() };
         realCloseRoom(io, 'room_ab', 'game_abandoned', 'A');
-        expect(ratingService.applyAbandonLoss).toHaveBeenCalledWith('A', 'B', expect.any(Function));
+        // gameType комнаты третьим аргументом (undefined = «Память», per-game Elo)
+        expect(ratingService.applyAbandonLoss).toHaveBeenCalledWith('A', 'B', undefined, expect.any(Function));
     });
 
     test('бот-матч: абандон-луз не применяется никогда', () => {

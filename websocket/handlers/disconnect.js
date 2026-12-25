@@ -1,5 +1,8 @@
 const { wsRateLimit } = require('../../middleware/wsRateLimit');
 const { getRoom, getAllRooms, markRoomsDirty, broadcastRoomsList } = require('../../services/roomManager');
+const registry = require('../../services/gameRegistry');
+// Регистрация игровых модулей (контракт docs/GAME_MODULE.md)
+require('../../games');
 const { invalidateChatState } = require('../chatHandlers');
 const botTracker = require('../../services/botTracker');
 const hintSettings = require('../../services/hintSettings');
@@ -38,11 +41,8 @@ function handleRejoinRoom(io, socket) {
         socket.join(roomId);
         socket.leave('lobby');
         socket.emit('gameStart', { room: cleanRoomData(room), turn: room.players[room.turnIndex].id, hintSettings: hintSettings.get() });
-        socket.emit('gameReconnect', {
-            matchedCards: room.matchedCards,
-            openedCards: room.openedCards.map(idx => ({ index: idx, value: room.deck[idx] })),
-            cardStats: room.cardStats
-        });
+        // Состояние для восстановления доски собирает модуль игры (контракт §2)
+        socket.emit('gameReconnect', registry.get(room.gameType).rejoinState(room));
         io.to(roomId).emit('opponentReconnected');
         markRoomsDirty();
         broadcastRoomsList(io);

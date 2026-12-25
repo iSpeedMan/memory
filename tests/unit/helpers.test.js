@@ -104,6 +104,7 @@ describe('cleanRoomData', () => {
             category: 'animals',
             status: 'waiting',
             isPrivate: false,
+            gameType: 'memory',
             gridSize: 4,
             totalPairs: 8
         });
@@ -121,7 +122,8 @@ describe('cleanRoomData', () => {
             frameClass: null,
             titleLabel: null,
             titleColor: null,
-            nameColor: null
+            nameColor: null,
+            mineSymbol: '💣' // косметика «Сапёра» (символ захваченной мины)
         });
         expect(result.players[0].isBot).toBeUndefined();
         expect(result.players[0].secret).toBeUndefined();

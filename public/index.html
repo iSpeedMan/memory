@@ -384,6 +384,7 @@
                     <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамки</button>
                     <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="title" data-i18n="shop_cat_title">🏷️ Звания</button>
                     <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</button>
+                    <button type="button" class="metro-btn secondary shop-cat-tab" data-cat="mine_skin" data-i18n="shop_cat_mine_skin">💣 Мины</button>
                 </div>
                 <div class="shop-controls">
                     <input type="search" id="shopSearch" class="metro-input mb-0" placeholder="Поиск по магазину" data-i18n="shop_search" autocomplete="off">
@@ -574,6 +575,10 @@
                             <input type="number" id="adminHint_hint_cost_reveal_pair" class="metro-input hint-num-input" min="0" max="9999" value="50">
                             <label class="metro-label" data-i18n="hint_cost_extra_turn_lbl">🔄 Extra turn cost (MC)</label>
                             <input type="number" id="adminHint_hint_cost_extra_turn" class="metro-input hint-num-input" min="0" max="9999" value="40">
+                            <label class="metro-label" data-i18n="hint_cost_ms_safe_lbl">🛡️ Mines: safe cell cost (MC)</label>
+                            <input type="number" id="adminHint_hint_cost_ms_safe" class="metro-input hint-num-input" min="0" max="9999" value="25">
+                            <label class="metro-label" data-i18n="hint_cost_ms_mine_lbl">🎯 Mines: point a mine cost (MC)</label>
+                            <input type="number" id="adminHint_hint_cost_ms_mine" class="metro-input hint-num-input" min="0" max="9999" value="45">
                         </div>
                         <button type="button" id="saveHintSettingsBtn" class="metro-btn accent-orange mt-s w-100" data-i18n="hint_settings_title">💾 Save Hint Settings</button>
                         <div id="hintSettingsSavedMsg" class="hidden text-dim mt-xs text-center" data-i18n="hint_settings_saved">Saved! ✅</div>
@@ -664,6 +669,7 @@
                     <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамки</button>
                     <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="title" data-i18n="shop_cat_title">🏷️ Звания</button>
                     <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</button>
+                    <button type="button" class="metro-btn secondary admin-shop-cat-tab" data-cat="mine_skin" data-i18n="shop_cat_mine_skin">💣 Мины</button>
                 </div>
                 <div id="adminShopItemsList" class="metro-list mb-l"></div>
 
@@ -678,6 +684,7 @@
                         <option value="avatar_frame" data-i18n="shop_cat_avatar_frame">🖼️ Рамка аватара</option>
                         <option value="title" data-i18n="shop_cat_title">🏷️ Звание</option>
                         <option value="name_color" data-i18n="shop_cat_name_color">✍️ Цвет имени</option>
+                        <option value="mine_skin" data-i18n="shop_cat_mine_skin">💣 Мина (сапёр)</option>
                     </select>
                     <input type="text"   id="adminShopName"    class="metro-input" placeholder="Название (RU)" data-i18n="admin_shop_name_ru">
                     <input type="text"   id="adminShopNameEn"  class="metro-input" placeholder="Name (EN)" data-i18n="admin_shop_name_en">
@@ -777,10 +784,20 @@
             <div id="modeTabPvp" class="mode-tab-content">
                 <label class="text-dim mb-xs d-block mt-s" data-i18n="ph_room_name">Room name:</label>
                 <input type="text" id="roomName" class="metro-input" placeholder="Room name" data-i18n="ph_room_name">
+                <label class="text-dim mb-xs d-block mt-s" data-i18n="game_type_lbl">Game:</label>
+                <!-- Тип игры (контракт docs/GAME_MODULE.md): список расширится новыми модулями -->
+                <select id="roomGameType" class="metro-select w-100">
+                    <option value="memory" data-i18n="game_type_memory">🃏 Память</option>
+                    <option value="mines" data-i18n="game_type_mines">🧨 Сапёр</option>
+                </select>
                 <label class="text-dim mb-xs d-block" data-i18n="lbl_category">Category:</label>
-                <select id="roomCategory" class="metro-select w-100"></select>
+                <!-- Категория — только у памяти; у сапёра строка скрывается (mines-cat-hidden) -->
+                <div id="roomCategoryRow">
+                    <select id="roomCategory" class="metro-select w-100"></select>
+                </div>
                 <div class="mt-s mb-s">
                     <label class="text-dim mb-xs d-block" data-i18n="lbl_grid_size">Grid Size:</label>
+                    <!-- Набор вариантов подменяет lobby-обвязка при смене типа игры -->
                     <select id="roomGridSize" class="metro-select w-100">
                         <option value="4" data-i18n="grid_4x4">4×4 (16 cards)</option>
                         <option value="6" selected data-i18n="grid_6x6">6×6 (36 cards)</option>
@@ -803,6 +820,14 @@
             <!-- Bot Tab -->
             <div id="modeTabBot" class="mode-tab-content hidden">
                 <div class="mt-s">
+                    <label class="text-dim mb-xs d-block" data-i18n="game_type_lbl">Game:</label>
+                    <!-- Бот есть у памяти (соперник) и у сапёра (соперник-дедуктор) -->
+                    <select id="botGameType" class="metro-select w-100">
+                        <option value="memory" data-i18n="game_type_memory">🃏 Память</option>
+                        <option value="mines" data-i18n="game_type_mines">🧨 Сапёр</option>
+                    </select>
+                </div>
+                <div class="mt-s">
                     <label class="text-dim mb-xs d-block" data-i18n="boot_complexity">Complexity:</label>
                     <select id="botDifficulty" class="metro-select w-100">
                         <option value="easy" data-i18n="boot_complexity_easy">🟢 Easy</option>
@@ -813,12 +838,16 @@
                 </div>
                 <div class="mt-m">
                     <label class="text-dim mb-xs d-block" data-i18n="lbl_category">Category:</label>
-                    <select id="botCategory" class="metro-select w-100">
-                        <option value="random" data-i18n="random_cat">🎲 Random</option>
-                    </select>
+                    <!-- Категория — только у памяти; у сапёра строка скрывается -->
+                    <div id="botCategoryRow">
+                        <select id="botCategory" class="metro-select w-100">
+                            <option value="random" data-i18n="random_cat">🎲 Random</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="mt-m">
                     <label class="text-dim mb-xs d-block" data-i18n="lbl_grid_size">Grid Size:</label>
+                    <!-- Набор вариантов подменяет lobby-обвязка при смене типа игры -->
                     <select id="botGridSize" class="metro-select w-100">
                         <option value="4" data-i18n="grid_4x4">4×4 (16 cards)</option>
                         <option value="6" selected data-i18n="grid_6x6">6×6 (36 cards)</option>
@@ -995,31 +1024,33 @@
 
     <div id="a11y-announce" aria-live="polite" aria-atomic="true" class="sr-only"></div>
     <div id="a11y-status" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
-    <script src="/socket.io/socket.io.js" defer></script>
-    <script src="locales/ru.js"></script>
-    <script src="locales/en.js"></script>
-    <script src="js/utils.js"></script>
-    <script src="js/i18n.js"></script>
-    <script src="js/file-picker.js"></script>
-    <script src="js/audio.js"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/lobby-friends.js"></script>
-    <script src="js/lobby-rooms.js"></script>
-    <script src="js/lobby-profile.js"></script>
-    <script src="js/lobby-leaderboard.js"></script>
-    <script src="js/lobby-chat.js"></script>
-    <script src="js/lobby-bot.js"></script>
-    <script src="js/lobby-suggest.js"></script>
-    <script src="js/admin-stats.js"></script>
-    <script src="js/admin-categories.js"></script>
-    <script src="js/admin-users.js"></script>
-    <script src="js/admin-outbox.js"></script>
-    <script src="js/admin-custom-cats.js"></script>
-    <script src="js/admin.js"></script>
-    <script src="js/lobby-shop.js"></script>
-    <script src="js/admin-shop.js"></script>
-    <script src="js/game.js"></script>
-    <script src="js/hints.js"></script>
-    <script src="js/local-game.js"></script>
+        <script src="/socket.io/socket.io.js" defer></script>
+    <script src="locales/ru.js" defer></script>
+    <script src="locales/en.js" defer></script>
+    <script src="js/utils.js" defer></script>
+    <script src="js/i18n.js" defer></script>
+    <script src="js/file-picker.js" defer></script>
+    <script src="js/audio.js" defer></script>
+    <script src="js/auth.js" defer></script>
+    <script src="js/lobby-friends.js" defer></script>
+    <script src="js/lobby-rooms.js" defer></script>
+    <script src="js/lobby-profile.js" defer></script>
+    <script src="js/lobby-leaderboard.js" defer></script>
+    <script src="js/lobby-chat.js" defer></script>
+    <script src="js/lobby-bot.js" defer></script>
+    <script src="js/lobby-suggest.js" defer></script>
+    <script src="js/admin-stats.js" defer></script>
+    <script src="js/admin-categories.js" defer></script>
+    <script src="js/admin-users.js" defer></script>
+    <script src="js/admin-outbox.js" defer></script>
+    <script src="js/admin-custom-cats.js" defer></script>
+    <script src="js/admin.js" defer></script>
+    <script src="js/lobby-shop.js" defer></script>
+    <script src="js/admin-shop.js" defer></script>
+    <script src="js/game.js" defer></script>
+    <script src="js/coins.js" defer></script>
+    <script src="js/games/memory.js" defer></script>
+    <script src="js/games/mines.js" defer></script>
+    <script src="js/games/memory-local.js" defer></script>
 </body>
 </html>

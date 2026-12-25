@@ -107,6 +107,9 @@ function _adminBuildPreviewSm(category, pd) {
         }
         case 'title':
             return pd.label ? `<span style="font-size:10px;font-weight:700;color:${_ashSafeHex(pd.color, '#fff')}">${_ashEsc(pd.label.slice(0,3))}</span>` : '—';
+        case 'mine_skin':
+            // Символ мины — крупный эмодзи
+            return `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:16px">${_ashEsc(pd.symbol || '💣')}</div>`;
         default:
             return '?';
     }
@@ -350,6 +353,27 @@ function _ashUpdateColorHelper() {
             });
         }
         if (bgUpload) bgUpload.classList.add('hidden');
+    } else if (cat === 'mine_skin') {
+        // Символ мины: один эмодзи, без цветов
+        helper.classList.remove('hidden');
+        if (bgUpload) bgUpload.classList.add('hidden');
+        if (preview) preview.style.display = 'none';
+        fields.innerHTML = `
+            <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+                <label style="font-size:11px;color:var(--metro-text-dim);min-width:68px">${_ashT('admin_shop_symbol')}</label>
+                <input type="text" id="ashMineSymbol" value="${_ashEsc(pd.symbol || '💣')}" class="metro-input" style="width:56px;font-size:18px;text-align:center" maxlength="4" placeholder="💣">
+                <span style="font-size:10px;color:var(--metro-text-dim)">${_ashT('admin_shop_symbol_hint')}</span>
+            </div>`;
+        const symEl = document.getElementById('ashMineSymbol');
+        if (symEl) {
+            symEl.addEventListener('input', () => {
+                const textarea = document.getElementById('adminShopPreviewData');
+                let pdd = {};
+                try { pdd = JSON.parse(textarea?.value || '{}'); } catch {}
+                pdd.symbol = symEl.value || '💣';
+                if (textarea) textarea.value = JSON.stringify(pdd, null, 2);
+            });
+        }
     } else if (cat === 'avatar_frame') {
         helper.classList.remove('hidden');
         if (bgUpload) bgUpload.classList.add('hidden');

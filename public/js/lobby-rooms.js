@@ -264,6 +264,12 @@ function createRoomTileHTML(room) {
         if (option) displayCategory = option.textContent;
     }
 
+    // Подпись типа игры на тайле (Фаза 2b): ключ i18n game_type_<gameType>,
+    // при отсутствии перевода — сырое значение (готовность к новым модулям)
+    const gtKey = 'game_type_' + (room.gameType || 'memory');
+    const gtRaw = window.t ? window.t(gtKey) : gtKey;
+    const gameTypeLabel = (gtRaw && gtRaw !== gtKey) ? gtRaw : (room.gameType || 'memory');
+
     const isFriendInvited = !isPlaying && !isRejoinable && window.friendInvitedRooms && window.friendInvitedRooms.has(room.id);
     const creatorNameColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(room.creatorNameColor || '') ? room.creatorNameColor : '';
     const creatorFrameClass = ['frame-silver','frame-gold','frame-neon','frame-champion','frame-ember'].includes(room.creatorFrameClass)
@@ -294,7 +300,7 @@ function createRoomTileHTML(room) {
             <div class="metro-tile-author">
                 <span class="${creatorFrameClass}">${window.escHtml(room.creatorAvatar || '😶')}</span>
                 <span style="${creatorNameColor ? `color:${creatorNameColor}` : ''}">${window.escHtml(room.creatorName)}</span>${creatorTitle}
-                <span class="metro-tile-room-cat">${window.escHtml(displayCategory)}</span>
+                <span class="metro-tile-room-cat">${window.escHtml(displayCategory)} · ${window.escHtml(gameTypeLabel)}</span>
             </div>
         </div>`;
 }
@@ -352,6 +358,36 @@ function renderVirtualRooms() {
     if (nextBtn) nextBtn.onclick = () => { virtualScrollOffset = Math.min(filteredRoomsCache.length - VISIBLE_ROOMS_COUNT, virtualScrollOffset + VISIBLE_ROOMS_COUNT); renderVirtualRooms(); };
 }
 
+// ── Тип игры в форме создания: сетки и категория зависят от модуля ───────────
+// У памяти сетки 4/6/8 (пары карт), у сапёра — 8/10/12 (поле с минами);
+// категория эмотивов у сапёра не применяется — строка скрывается.
+const _MEMORY_GRIDS = [['4', 'grid_4x4'], ['6', 'grid_6x6'], ['8', 'grid_8x8']];
+const _MINES_GRIDS = [['8', 'grid_mines_8x8'], ['10', 'grid_mines_10x10'], ['12', 'grid_mines_12x12']];
+
+function applyGridOptions(select, gameType, preferred) {
+    if (!select) return;
+    const opts = gameType === 'mines' ? _MINES_GRIDS : _MEMORY_GRIDS;
+    select.innerHTML = '';
+    opts.forEach(([v, key]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = window.t ? window.t(key) : v;
+        select.appendChild(o);
+    });
+    select.value = opts.some(o => o[0] === String(preferred)) ? String(preferred) : opts[Math.min(1, opts.length - 1)][0];
+}
+
+function applyRoomGameTypeUi() {
+    const gt = (document.getElementById('roomGameType') || {}).value || 'memory';
+    applyGridOptions(document.getElementById('roomGridSize'), gt, gt === 'mines' ? '8' : '6');
+    const catRow = document.getElementById('roomCategoryRow');
+    if (catRow) catRow.classList.toggle('hidden', gt !== 'memory');
+}
+
+const _roomGameTypeSel = document.getElementById('roomGameType');
+if (_roomGameTypeSel) _roomGameTypeSel.addEventListener('change', applyRoomGameTypeUi);
+applyRoomGameTypeUi();
+
 let searchTimeout = null;
 if (roomSearchInput) roomSearchInput.addEventListener('input', () => {
     clearTimeout(searchTimeout);
@@ -369,9 +405,12 @@ if (document.getElementById('createRoomBtn')) document.getElementById('createRoo
     }
     const isPrivate = document.getElementById('roomPrivate') ? document.getElementById('roomPrivate').checked : false;
     const gridSize = parseInt(document.getElementById('roomGridSize') ? document.getElementById('roomGridSize').value : '6', 10) || 6;
+    // Тип игры из выпадающего списка (Фаза 2b); сервер валидирует по registry.types()
+    const gameType = document.getElementById('roomGameType') ? document.getElementById('roomGameType').value : 'memory';
     window.socket.emit('createRoom', {
         name: document.getElementById('roomName') ? document.getElementById('roomName').value : '',
         category: selectedCategory, isPrivate, gridSize,
+        gameType: gameType || 'memory',
         invitedFriendId: window.invitedFriendId || null
     });
 };

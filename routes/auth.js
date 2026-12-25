@@ -339,29 +339,37 @@ router.get('/profile/stats', (req, res) => {
     getUserPvpStats(userId, (err1, pvp) => {
         getUserBotStats(userId, (err2, bot) => {
             getUserExtendedStats(userId, (err3, ext) => {
-                // Рейтинг идёт последним шагом: админ получит null (вне рейтинга)
+                // Рейтинг идёт последним шагом: админ получит null (вне рейтинга).
+                // Рядом — ОБЩИЙ рейтинг (бейдж/глобальный топ) и пер-игровая
+                // разбивка: у каждой игры своя лестница
                 ratingService.getRatingForUser(userId, (err4, rating) => {
-                    res.json({
-                        pvp: {
-                            total: pvp?.total || 0,
-                            wins: pvp?.wins || 0,
-                            draws: pvp?.draws || 0,
-                            losses: pvp?.losses || 0
-                        },
-                        bot: (bot || []).map(b => ({
-                            ...b,
-                            total: b.total || 0,
-                            wins: b.wins || 0,
-                            draws: b.draws || 0,
-                            losses: b.losses || 0
-                        })),
-                        // Расширенная статистика (лучшее комбо, любимая категория,
-                        // winrate по категориям). bestCombo может быть null, если
-                        // ни в одной игре не было ни одного совпадения.
-                        bestCombo: ext?.bestCombo ?? 0,
-                        favoriteCategory: ext?.favoriteCategory || null,
-                        categories: ext?.categories || [],
-                        rating: rating || null
+                    ratingService.getOverallRating(userId, (err5, overall) => {
+                        ratingService.getPerGameRatings(userId, (err6, perGame) => {
+                            res.json({
+                                pvp: {
+                                    total: pvp?.total || 0,
+                                    wins: pvp?.wins || 0,
+                                    draws: pvp?.draws || 0,
+                                    losses: pvp?.losses || 0
+                                },
+                                bot: (bot || []).map(b => ({
+                                    ...b,
+                                    total: b.total || 0,
+                                    wins: b.wins || 0,
+                                    draws: b.draws || 0,
+                                    losses: b.losses || 0
+                                })),
+                                // Расширенная статистика (лучшее комбо, любимая категория,
+                                // winrate по категориям). bestCombo может быть null, если
+                                // ни в одной игре не было ни одного совпадения.
+                                bestCombo: ext?.bestCombo ?? 0,
+                                favoriteCategory: ext?.favoriteCategory || null,
+                                categories: ext?.categories || [],
+                                rating: rating || null,
+                                overallRating: overall || null,
+                                perGame: perGame || []
+                            });
+                        });
                     });
                 });
             });

@@ -9,12 +9,17 @@ const coinsService = require('../../services/coinsService');
 const hintSettings = require('../../services/hintSettings');
 const { getPlayerGameCosmetics } = require('../../services/shopService');
 const {
-    VALID_GRID_SIZES, VALID_DIFFICULTIES, MAX_ROOMS,
+    MAX_ROOMS,
     CREATE_ROOM_COOLDOWN_MS, JOIN_COOLDOWN_MS, SPECTATE_COOLDOWN_MS,
     botRoomCreating,
-    generateDeck, pickUnicodeEmojis, generateRoomId,
-    validateCategory, getPlayerStats, isUserInAnyRoom,
+    generateRoomId,
+    getPlayerStats, isUserInAnyRoom,
 } = require('../state/roomState');
+const registry = require('../../services/gameRegistry');
+// Регистрация игровых модулей (контракт docs/GAME_MODULE.md): конфигурация
+// партии (сетки/категории/колода) — прерогатива модуля, оболочка знает только
+// жизненный цикл комнаты. Смена игры этот файл не касается
+require('../../games');
 const { hit } = require('../../utils/rateStore');
 
 function applyGameCosmetics(player, cosmetics) {
@@ -24,6 +29,7 @@ function applyGameCosmetics(player, cosmetics) {
     player.titleLabel = cosmetics?.titleLabel || null;
     player.titleColor = cosmetics?.titleColor || null;
     player.nameColor = cosmetics?.nameColor || null;
+    player.mineSymbol = cosmetics?.mineSymbol || '💣';
 }
 
 // Аудит WS-sweep (P3): сокет мог остаться в socket-комнате другой партии
@@ -61,20 +67,25 @@ function handleCreateRoom(io, socket) {
 
         const lang = getLang(socket.request);
         const safeName = (data.name || '').toString().substring(0, 50).trim();
-        const safeCategory = (data.category || 'animals').toString().substring(0, 30).trim();
+        // Тип игры: только зарегистрированные модули, неизвестное — memory
+        // (defensive: старые клиенты не присылают gameType вовсе)
+        const gameType = registry.types().includes(data.gameType) ? data.gameType : 'memory';
+        const mod = registry.get(gameType);
+        // Конфиг партии валидирует МОДУЛЬ игры (контракт §2): оболочка не знает
+        // ни допустимых сеток, ни категорий
+        const config = mod.parseConfig(data);
         const isPrivate = !!data.isPrivate;
-        const gridSize = VALID_GRID_SIZES.includes(Number(data.gridSize)) ? Number(data.gridSize) : 6;
-        const totalPairs = (gridSize * gridSize) / 2;
 
-        validateCategory(safeCategory, (valid, imageEmojis) => {
+        mod.validateCategory(config.category, (valid, imageEmojis) => {
             if (!valid) return;
             const roomId = generateRoomId('room');
-            const categoryEmojis = safeCategory === 'unicode' ? pickUnicodeEmojis(totalPairs) : (imageEmojis || undefined);
+            const categoryEmojis = mod.pickCategoryEmojis(config.category, config.totalPairs, imageEmojis);
             const newRoom = {
                 id: roomId, name: safeName || `${i18n.t('room', lang)} - ${session.username}`,
                 creatorId: userId, creatorName: session.username, creatorAvatar: session.avatar || '😶',
-                category: safeCategory, status: 'waiting', createdAt: now,
-                isPrivate, gridSize, totalPairs,
+                category: config.category, status: 'waiting', createdAt: now,
+                isPrivate, gridSize: config.gridSize, totalPairs: config.totalPairs,
+                gameType,
                 // Аудит WS-sweep (P1): приватность комнаты теперь enforcing'ится.
                 // Раньше isPrivate влиял только на иконку и запрет spectate, а id
                 // приватных комнат рассылался всем в лобби через roomsList —
@@ -82,8 +93,8 @@ function handleCreateRoom(io, socket) {
                 // Приглашённые друзья регистрируются серверно (инвайт-реестр).
                 invitedUsers: isPrivate ? new Set() : null,
                 players: [{ id: userId, name: session.username, avatar: session.avatar || '😶', socketId: socket.id, score: 0 }],
-                deck: [], openedCards: [], matchedPairs: [],
-                turnIndex: 0, cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
+                // Ожидающая комната: колода сдастся при join соперника
+                ...mod.buildFields(config.gridSize, config.totalPairs, false)
             };
             if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
             getPlayerGameCosmetics(userId, (_, cosmetics) => {
@@ -149,30 +160,30 @@ function handleCreateBotRoom(io, socket) {
             // Аудит 6, P2: гейт деградации журнала — ДО траты bot-слота
             if (matchCreationBlockedReason()) return releaseLock();
 
-            const difficulty = VALID_DIFFICULTIES.includes(data.difficulty) ? data.difficulty : 'medium';
-            const safeCategory = (data.category || 'animals').toString().substring(0, 30).trim();
-            const gridSize = VALID_GRID_SIZES.includes(Number(data.gridSize)) ? Number(data.gridSize) : 6;
-            const totalPairs = (gridSize * gridSize) / 2;
+            const gameType = registry.types().includes(data.gameType) ? data.gameType : 'memory';
+            const mod = registry.get(gameType);
+            const difficulty = mod.clampDifficulty(data.difficulty);
+            const config = mod.parseConfig(data);
             const lang = getLang(socket.request);
 
-            validateCategory(safeCategory, (valid, imageEmojis) => {
+            mod.validateCategory(config.category, (valid, imageEmojis) => {
                 if (!valid) return releaseLock();
                 const roomId = generateRoomId('botRoom');
-                const deck = generateDeck(totalPairs);
-                const categoryEmojis = safeCategory === 'unicode' ? pickUnicodeEmojis(totalPairs) : (imageEmojis || undefined);
-                const BOT_AVATARS = { easy: '🐥', medium: '🤖', hard: '🧠', grandmaster: '💀' };
+                const categoryEmojis = mod.pickCategoryEmojis(config.category, config.totalPairs, imageEmojis);
                 const newRoom = {
                     id: roomId, name: i18n.t('game_with_bot', lang),
-                    category: safeCategory, status: 'playing', createdAt: Date.now(),
+                    category: config.category, status: 'playing', createdAt: Date.now(),
                     isBotMatch: true, botDifficulty: difficulty, botMemory: {},
-                    isPrivate: !!data.isPrivate, gridSize, totalPairs,
+                    isPrivate: !!data.isPrivate, gridSize: config.gridSize, totalPairs: config.totalPairs,
+                    gameType,
                     players: [
                         { id: userId, name: session.username, avatar: session.avatar || '😶', socketId: socket.id, score: 0 },
-                        { id: 'bot_cpu', name: `${i18n.t('bot_' + difficulty, lang)} ${BOT_AVATARS[difficulty]}`, avatar: BOT_AVATARS[difficulty], isBot: true, score: 0 }
+                        { id: 'bot_cpu', name: `${i18n.t('bot_' + difficulty, lang)} ${mod.BOT_AVATARS[difficulty]}`, avatar: mod.BOT_AVATARS[difficulty], isBot: true, score: 0 }
                     ],
-                    deck, openedCards: [], matchedPairs: [],
-                    turnIndex: Math.floor(Math.random() * 2), cardStats: Array(gridSize * gridSize).fill(0), matchedCards: {}, hintsState: {}
+                    // Партия стартует сразу — колода сдаётся немедленно
+                    ...mod.buildFields(config.gridSize, config.totalPairs, true)
                 };
+                newRoom.turnIndex = Math.floor(Math.random() * 2);
                 if (categoryEmojis) newRoom.categoryEmojis = categoryEmojis;
                 // Аудит 6, P2: сначала гейт, затем тратим bot-слот и флаг «в игре»
                 if (!createRoom(roomId, newRoom)) return releaseLock();
@@ -189,13 +200,15 @@ function handleCreateBotRoom(io, socket) {
                     applyGameCosmetics(newRoom.players[0], cosm);
                     newRoom.players[0].matchColor = humanColor;
                     newRoom.players[1].matchColor = botFallback;
-                    getPlayerStats(userId, (humanStats) => {
+                    getPlayerStats(userId, gameType, (humanStats) => {
                         socket.emit('gameStart', {
                             room: cleanRoomData(newRoom),
                             turn: newRoom.players[newRoom.turnIndex].id,
                             dice: true,
                             playerStats: { [userId]: humanStats, bot_cpu: { total: 0, wins: 0, winRate: 0 } },
-                            hintSettings: hintSettings.get()
+                            hintSettings: hintSettings.get(),
+                            // Доп. поля модуля (контракт §2): сапёр отключает кубик
+                            ...(mod.onStartPayload ? mod.onStartPayload(newRoom) : null)
                         });
                         // Если бот ходит первым — запускаем его первый ход
                         if (newRoom.turnIndex === 1) {
@@ -231,7 +244,10 @@ function handleJoinRoom(io, socket) {
             leaveStaleGameRooms(socket, roomId);
             room.players.push({ id: userId, name: session.username, avatar: session.avatar || '😶', socketId: socket.id, score: 0 });
             room.status = 'playing';
-            room.deck = generateDeck(room.totalPairs || 18);
+            // Колоду сдаёт модуль игры комнаты (контракт §2); room передаётся
+            // вторым аргументом — сапёру нужен размер поля для раскладки мин
+            const joinMod = registry.get(room.gameType);
+            room.deck = joinMod.dealDeck(room.totalPairs || 18, room);
             socket.join(roomId);
             socket.leave('lobby');
             const creatorSocket = io.sockets.sockets.get(room.players[0].socketId);
@@ -251,14 +267,16 @@ function handleJoinRoom(io, socket) {
                     if (room.players[0].matchColor === room.players[1].matchColor) {
                         room.players[1].matchColor = '#f09609';
                     }
-                    getPlayerStats(p1Id, (p1Stats) => {
-                        getPlayerStats(p2Id, (p2Stats) => {
+                    getPlayerStats(p1Id, room.gameType, (p1Stats) => {
+                        getPlayerStats(p2Id, room.gameType, (p2Stats) => {
                             io.to(roomId).emit('gameStart', {
                                 room: cleanRoomData(room),
                                 turn: room.players[room.turnIndex].id,
                                 dice: true,
                                 playerStats: { [p1Id]: p1Stats, [p2Id]: p2Stats },
-                                hintSettings: hintSettings.get()
+                                hintSettings: hintSettings.get(),
+                                // Доп. поля модуля (контракт §2): сапёр отключает кубик
+                                ...(joinMod.onStartPayload ? joinMod.onStartPayload(room) : null)
                             });
                             coinsService.checkAndAwardDailyBonus(p1Id, io);
                             coinsService.checkAndAwardDailyBonus(p2Id, io);
@@ -288,12 +306,13 @@ function handleSpectateRoom(io, socket) {
             leaveStaleGameRooms(socket, roomId);
             socket.join(roomId);
             socket.leave('lobby');
+            // Что показать зрителю — решает модуль игры (инвариант 7: секреты
+            // партии, у памяти — deck, зрителю не утекают)
+            const mod = registry.get(room.gameType);
             socket.emit('spectateStart', {
                 room: cleanRoomData(room),
                 turn: room.players[room.turnIndex].id,
-                matchedCards: room.matchedCards,
-                cardStats: room.cardStats,
-                openedCards: room.openedCards.map(idx => ({ index: idx, value: room.deck[idx], stats: room.cardStats[idx] }))
+                ...mod.spectatorState(room)
             });
         }
     });

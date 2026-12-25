@@ -34,19 +34,23 @@ router.get('/:username/profile', (req, res) => {
                             [userId],
                             (e4, topCards) => {
                                 getUserCosmetics(userId, (_, cosmetics) => {
-                                    // Рейтинг в публичном профиле (null у админа)
+                                    // Рейтинг в публичном профиле (null у админа):
+                                    // пер-игровая разбивка — рядом с общим
                                     ratingService.getRatingForUser(userId, (_, rating) => {
-                                        res.json({
-                                            username: user.username,
-                                            avatar: user.avatar || '😶',
-                                            gender: user.gender || null,
-                                            pvp: pvp || { total: 0, wins: 0, draws: 0, losses: 0 },
-                                            bot: bot || [],
-                                            achievements: achievements || [],
-                                            history: history || [],
-                                            topCards: topCards || [],
-                                            cosmetics: cosmetics || null,
-                                            rating: rating || null,
+                                        ratingService.getPerGameRatings(userId, (_, perGame) => {
+                                            res.json({
+                                                username: user.username,
+                                                avatar: user.avatar || '😶',
+                                                gender: user.gender || null,
+                                                pvp: pvp || { total: 0, wins: 0, draws: 0, losses: 0 },
+                                                bot: bot || [],
+                                                achievements: achievements || [],
+                                                history: history || [],
+                                                topCards: topCards || [],
+                                                cosmetics: cosmetics || null,
+                                                rating: rating || null,
+                                                perGame: perGame || [],
+                                            });
                                         });
                                     });
                                 });

@@ -48,26 +48,29 @@ function _cacheAndEmit(category, result, callback) {
     callback(result);
 }
 
-// Топ по рейтингу (Elo): живёт в той же кэш-цепочке под псевдо-категорией
-// 'rating'. Админ-аккаунты не участвуют (вне конкурса).
+// Топ по ОБЩЕМУ рейтингу (средневзвешенное пер-игровых Elo — бейдж лиги в
+// хедере показывает именно его). Живёт в той же кэш-цепочке под
+// псевдо-категорией 'rating'. Админ-аккаунты не участвуют (вне конкурса).
 function _queryRatingDB(callback) {
     const query = `SELECT u.username,
-                COALESCE(u.rating, 1500) AS totalScore,
-                COALESCE(u.rating, 1500) AS rating,
-                COALESCE(u.peak_rating, 1500) AS peak_rating,
+                ${ratingService.overallExpr()} AS totalScore,
+                ${ratingService.overallExpr()} AS rating,
+                ${ratingService.overallPeakExpr()} AS peak_rating,
                 u.avatar,
                 name_color.preview_data AS name_color_preview,
                 frame.preview_data AS frame_preview,
                 title.preview_data AS title_preview,
                 title.item_key AS title_key
              FROM users u
+             ${ratingService.overallJoin()}
              LEFT JOIN shop_items name_color ON name_color.item_key = u.active_name_color
              LEFT JOIN shop_items frame ON frame.item_key = u.active_avatar_frame
              LEFT JOIN shop_items title ON title.item_key = u.active_title
              WHERE u.is_admin = 0
              -- В топе только те, чей рейтинг реально менялся: есть записи в
-             -- rating_history. История не чистится при плановом сбросе, поэтому
-             -- игравшие до сброса остаются в рейтинге, а новички без матчей — нет.
+             -- rating_history (любой игры). История не чистится при плановом
+             -- сбросе, поэтому игравшие до сброса остаются в рейтинге, а
+             -- новички без матчей — нет.
              AND EXISTS (SELECT 1 FROM rating_history rh WHERE rh.user_id = u.id)
              ORDER BY totalScore DESC, u.username ASC
              LIMIT 10`;

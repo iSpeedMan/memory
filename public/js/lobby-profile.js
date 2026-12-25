@@ -57,8 +57,11 @@ async function loadProfileHistory() {
                 ? `${window.t('hist_bot')} (${window.t('stat_' + (row.bot_difficulty || 'medium'))})`
                 : row.opponent_name || '?';
             const date = new Date(row.played_at).toLocaleDateString();
+            // Бейдж игры в списке матчей: у сапёра своя статистика — видно сразу
+            const gameBadge = row.game_type && row.game_type !== 'memory'
+                ? `${window.escHtml(window.t('game_type_' + row.game_type))} · ` : '';
             return `<div class="metro-list-item hist-table-row">
-                <span class="hist-col-main">${window.escHtml(oppName)}</span>
+                <span class="hist-col-main">${gameBadge}${window.escHtml(oppName)}</span>
                 <span class="hist-col-center">${myScore}:${oppScore}</span>
                 <span class="hist-col-result ${resultClass}">${result}</span>
                 <span class="hist-col-date">${date}</span>
@@ -85,7 +88,9 @@ async function loadProfileStats() {
                 const cls = m.delta > 0 ? 'rating-up' : (m.delta < 0 ? 'rating-down' : 'rating-zero');
                 const sign = m.delta > 0 ? '+' : '';
                 const when = new Date(m.at).toLocaleDateString();
-                const title = `${m.result} · ${m.opponentName || '—'} · ${when}`;
+                const gameBadge = m.gameType && m.gameType !== 'memory'
+                    ? (window.t('game_type_' + m.gameType) + ' · ') : '';
+                const title = `${gameBadge}${m.result} · ${m.opponentName || '—'} · ${when}`;
                 return `<span class="rating-history-chip ${cls}" title="${window.escHtml(title)}">${sign}${m.delta}</span>`;
             }).join('');
             holder.classList.remove('hidden');
@@ -99,10 +104,24 @@ async function loadProfileStats() {
         const bestCombo = data.bestCombo || 0;
         const favCat = data.favoriteCategory;
         const favCatKey = data.favoriteCategoryKey;
-        const favCatText = favCat ? (window.categoryName ? window.categoryName(favCatKey, favCat) : favCat) : null;
+        // Категории игр (mines и будущие) не в таблице categories —
+        // имя берём из локали game_type_<key>
+        const favCatText = favCat
+            ? (window.t('game_type_' + favCatKey) !== 'game_type_' + favCatKey
+                ? window.t('game_type_' + favCatKey)
+                : (window.categoryName ? window.categoryName(favCatKey, favCat) : favCat))
+            : null;
         const hasGeneral = bestCombo > 0 || !!favCat;
         const categories = Array.isArray(data.categories) ? data.categories : [];
-        // Блок рейтинга (Elo): админ увидит заголовок без блока (rating = null)
+        // Блок рейтинга (Elo): админ увидит заголовок без блока (rating = null).
+        // Сверху — ОБЩИЙ рейтинг (тот же, что бейдж лиги и глобальный топ),
+        // ниже — пер-игровая разбивка (у каждой игры своя лестница)
+        const perGameRows = (Array.isArray(data.perGame) ? data.perGame : [])
+            .map(g => {
+                const name = window.t('game_type_' + g.gameType);
+                return `<div class="metro-list-item"><span>${window.escHtml(name)}</span>
+                    <span><span class="leader-league-emoji">${window.escHtml(g.leagueEmoji || '')}</span> ${Number(g.rating)} <span class="text-dim">· ${Number(g.games)}</span></span></div>`;
+            }).join('');
         const ratingBlock = data.rating ? `
             <h3 class="metro-subtitle mb-s">${window.t('stat_rating_title')}</h3>
             <div class="metro-stats-grid pvp-stats-grid">
@@ -110,6 +129,9 @@ async function loadProfileStats() {
                 <div class="stat-tile"><div class="stat-count">${Number(data.rating.peak)}</div><div class="stat-cat">${window.t('stat_peak')}</div></div>
                 <div class="stat-tile"><div class="stat-count">${Number(data.rating.games)}</div><div class="stat-cat">${window.t('rating_games_lbl')}</div></div>
             </div>
+            ${data.overallRating ? `<div class="metro-list-item mt-xs"><span>${window.t('rating_overall_lbl')}</span>
+                <span><span class="leader-league-emoji">${window.escHtml(data.overallRating.leagueEmoji || '')}</span> ${Number(data.overallRating.rating)}</span></div>` : ''}
+            ${perGameRows ? `<div class="metro-list mt-xs">${perGameRows}</div>` : ''}
             <div id="ratingHistoryRow" class="rating-history-row hidden mt-xs" title="${window.escHtml(window.t('rating_history_title'))}"></div>
         ` : '';
         container.innerHTML = `

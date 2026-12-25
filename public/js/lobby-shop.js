@@ -141,6 +141,11 @@ function _buildItemPreview(category, pd) {
             if (!pd.label) return `<span style="color:var(--metro-text-dim);font-size:11px">—</span>`;
             return `<div class="shop-preview-title" style="color:${_shopSafeColor(pd.color, 'inherit')}">${_shopEsc(pd.label)}</div>`;
         }
+        case 'mine_skin': {
+            // Символ захваченной мины в «Сапёре-дуэли»
+            const sym = pd.symbol || '💣';
+            return `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center"><span style="font-size:34px;line-height:1">${_shopEsc(sym)}</span></div>`;
+        }
         default: return '?';
     }
 }
@@ -350,6 +355,7 @@ function applyCosmetics(cosmetics) {
     COSMETIC_BODY_CLASSES.filter(c => c.startsWith('card-')).forEach(c => document.body.classList.remove(c));
     document.body.style.removeProperty('--shop-card-back');
     document.body.style.removeProperty('--card-symbol');
+    document.body.style.removeProperty('--mine-symbol');
     const cardCss = cosmetics.card_skin?.css_class;
     if (CARD_SKIN_CLASSES.includes(cardCss)) document.body.classList.add(cardCss);
     const cardData = cosmetics.card_skin || {};
@@ -358,6 +364,8 @@ function applyCosmetics(cosmetics) {
         : _shopSafeColor(cardData.preview_bg);
     document.body.style.setProperty('--shop-card-back', cardBg);
     document.body.style.setProperty('--card-symbol', JSON.stringify(typeof cardData.card_symbol === 'string' ? cardData.card_symbol : '?'));
+    // Символ захваченных мин в «Сапёре-дуэли» (косметика mine_skin)
+    document.body.style.setProperty('--mine-symbol', JSON.stringify(typeof cosmetics.mine_skin?.symbol === 'string' ? cosmetics.mine_skin.symbol : '💣'));
 
     // Фон доски — раздельные CSS-переменные --board-bg-image и --board-bg-size
     COSMETIC_BODY_CLASSES.filter(c => c.startsWith('bg-')).forEach(c => document.body.classList.remove(c));

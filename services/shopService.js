@@ -9,6 +9,7 @@ const CATEGORY_COLUMNS = {
     avatar_frame: 'active_avatar_frame',
     title:        'active_title',
     name_color:   'active_name_color',
+    mine_skin:    'active_mine_skin',
 };
 
 const DEFAULT_KEYS = {
@@ -18,6 +19,7 @@ const DEFAULT_KEYS = {
     avatar_frame: 'frame_none',
     title:        'title_none',
     name_color:   'name_default',
+    mine_skin:    'mine_default',
 };
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -63,6 +65,9 @@ function sanitizePreviewData(category, raw) {
         copyColor('color');
     } else if (category === 'avatar_frame') {
         if (FRAME_CLASSES.has(source.css_class)) result.css_class = source.css_class;
+    } else if (category === 'mine_skin') {
+        // Символ мины: короткий эмодзи/строка (как card_symbol у рубашки карт)
+        copyText('symbol', 8);
     } else if (category === 'title') {
         copyText('label', 48);
         copyColor('color');
@@ -93,6 +98,7 @@ function validatePreviewData(category, raw) {
     }
     if (data.label !== undefined && (category !== 'title' || typeof data.label !== 'string' || data.label.length > 48)) return 'invalid_label';
     if (data.card_symbol !== undefined && (category !== 'card_skin' || typeof data.card_symbol !== 'string' || data.card_symbol.length > 8)) return 'invalid_symbol';
+    if (data.symbol !== undefined && (category !== 'mine_skin' || typeof data.symbol !== 'string' || data.symbol.length > 8)) return 'invalid_symbol';
     return null;
 }
 
@@ -386,12 +392,13 @@ function adminDeleteItem(itemKey, callback) {
 }
 
 function getPlayerGameCosmetics(userId, callback) {
+    const empty = { matchColor: '#1ba1e2', frameClass: null, titleLabel: null, titleColor: null, nameColor: null, mineSymbol: '💣' };
     if (!userId || userId === 'bot_cpu') {
-        return callback(null, { matchColor: '#1ba1e2', frameClass: null, titleLabel: null, titleColor: null, nameColor: null });
+        return callback(null, empty);
     }
     getUserCosmetics(userId, (err, cosmetics) => {
         if (err || !cosmetics) {
-            return callback(null, { matchColor: '#1ba1e2', frameClass: null, titleLabel: null, titleColor: null, nameColor: null });
+            return callback(null, empty);
         }
         const frameClass = cosmetics.avatar_frame?.css_class;
         callback(null, {
@@ -400,6 +407,8 @@ function getPlayerGameCosmetics(userId, callback) {
             titleLabel: cosmetics.title?.label || null,
             titleColor: cosmetics.title?.color || null,
             nameColor: cosmetics.name_color?.color || null,
+            // Символ захваченных мин в «Сапёре-дуэли»
+            mineSymbol: cosmetics.mine_skin?.symbol || '💣',
         });
     });
 }

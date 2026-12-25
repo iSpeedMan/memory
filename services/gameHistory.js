@@ -37,6 +37,9 @@ function addGameResult(data, callback) {
     const { player1Id, player2Id, player1Name, player2Name, player1Score, player2Score,
             category, isBotGame, botDifficulty, failedFlips, maxCombo, gridSize,
             rewards, rating, leaderboard, outboxEvents, finishKey } = data;
+    // Тип игры — шов смены игры (миграция 008): модуль, сыгравший матч.
+    // NULL/undefined трактуются как 'memory' (исторические записи без типа).
+    const gameType = data.gameType || 'memory';
     let winnerId = null;
     if (player1Score > player2Score) {
         winnerId = player1Id;
@@ -59,11 +62,11 @@ function addGameResult(data, callback) {
             `INSERT INTO game_history
                 (player1_id, player2_id, player1_name, player2_name,
                  player1_score, player2_score, winner_id, category, is_bot_game, bot_difficulty,
-                 failed_flips, max_combo, grid_size, finish_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 failed_flips, max_combo, grid_size, finish_key, game_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [player1Id, player2Id || null, player1Name, player2Name,
              player1Score, player2Score, winnerId, category, isBotGame ? 1 : 0, botDifficulty || null,
-             failedFlips || 0, maxCombo || 0, gridSize || 6, finishKey || null]
+             failedFlips || 0, maxCombo || 0, gridSize || 6, finishKey || null, gameType]
         );
         const gameId = res.lastID;
         const coins = [];
@@ -74,11 +77,12 @@ function addGameResult(data, callback) {
             }
         }
         // Elo в той же транзакции: skipped (админ) и null (нет игрока) —
-        // не ошибка, просто без рейтинговых дельт
+        // не ошибка, просто без рейтинговых дельт. gameType — какая игра
+        // сыграла: память пишет в users, остальные — в user_game_ratings
         let ratings;
         if (rating && rating.p1Id && rating.p2Id) {
             const elo = await ratingService.applyMatchInTx(
-                tx, rating.p1Id, rating.p1Score, rating.p2Id, rating.p2Score
+                tx, rating.p1Id, rating.p1Score, rating.p2Id, rating.p2Score, gameType
             );
             if (elo && elo.players) ratings = elo.players;
         }
@@ -110,7 +114,7 @@ function getUserHistory(userId, limit, callback) {
     const n = Number.isInteger(limit) && limit > 0 ? limit : 20;
     db.all(
         `SELECT
-            id, played_at, category, is_bot_game, bot_difficulty, winner_id, grid_size,
+            id, played_at, category, is_bot_game, bot_difficulty, winner_id, grid_size, game_type,
             CASE WHEN player1_id = ? THEN player2_name ELSE player1_name END AS opponent_name,
             CASE WHEN player1_id = ? THEN player1_score ELSE player2_score END AS my_score,
             CASE WHEN player1_id = ? THEN player2_score ELSE player1_score END AS opp_score
@@ -122,7 +126,16 @@ function getUserHistory(userId, limit, callback) {
     );
 }
 
-function getUserPvpStats(userId, callback) {
+// PvP-статистика в разрезе игры: без gameType (или 'memory') — только память
+// (game_type IS NULL OR 'memory' — исторические строки без типа); конкретная
+// игра — только её строки. Совместимость: старые вызовы (userId, cb) = память.
+function getUserPvpStats(userId, a, b) {
+    const gameType = typeof a === 'function' ? null : a;
+    const callback = typeof a === 'function' ? a : b;
+    const typeFilter = gameType && gameType !== 'memory'
+        ? 'AND game_type = ?'
+        : "AND (game_type IS NULL OR game_type = 'memory')";
+    const paramsHead = gameType && gameType !== 'memory' ? [gameType] : [];
     db.get(
         `SELECT
             SUM(total) AS total,
@@ -137,6 +150,7 @@ function getUserPvpStats(userId, callback) {
                  SUM(CASE WHEN winner_id IS NOT NULL AND winner_id != ? THEN 1 ELSE 0 END) AS losses
              FROM game_history
              WHERE player1_id = ? AND is_bot_game = 0
+                ${typeFilter}
              UNION ALL
              SELECT
                  COUNT(*) AS total,
@@ -145,8 +159,9 @@ function getUserPvpStats(userId, callback) {
                  SUM(CASE WHEN winner_id IS NOT NULL AND winner_id != ? THEN 1 ELSE 0 END) AS losses
              FROM game_history
              WHERE player2_id = ? AND is_bot_game = 0
+                ${typeFilter}
          ) AS agg`,
-        [userId, userId, userId, userId, userId, userId],
+        [userId, userId, userId, ...paramsHead, userId, userId, userId, ...paramsHead],
         callback
     );
 }
@@ -209,8 +224,15 @@ function getUserExtendedStats(userId, callback) {
     );
 }
 
-// Личные встречи двух игроков (только PvP): wins/losses с точки зрения userId
-function getHeadToHead(userId, otherId, callback) {
+// Личные встречи двух игроков (только PvP). gameType — опционально
+// (совместимость: (userId, otherId, cb) = память).
+function getHeadToHead(userId, otherId, a, b) {
+    const gameType = typeof a === 'function' ? null : a;
+    const callback = typeof a === 'function' ? a : b;
+    const typeFilter = gameType && gameType !== 'memory'
+        ? 'AND game_type = ?'
+        : "AND (game_type IS NULL OR game_type = 'memory')";
+    const params = gameType && gameType !== 'memory' ? [gameType] : [];
     db.get(
         `SELECT
             COUNT(*) AS total,
@@ -219,8 +241,9 @@ function getHeadToHead(userId, otherId, callback) {
             SUM(CASE WHEN winner_id IS NULL THEN 1 ELSE 0 END) AS draws
          FROM game_history
          WHERE is_bot_game = 0
+           ${typeFilter}
            AND ((player1_id = ? AND player2_id = ?) OR (player1_id = ? AND player2_id = ?))`,
-        [userId, otherId, userId, otherId, otherId, userId],
+        [userId, otherId, ...params, userId, otherId, otherId, userId],
         (err, row) => {
             if (err) return callback(err);
             callback(null, {

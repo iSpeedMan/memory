@@ -162,7 +162,8 @@ class TxRejected extends Error {
         active_match_color VARCHAR(64) DEFAULT 'color_blue',
         active_avatar_frame VARCHAR(64) DEFAULT 'frame_none',
         active_title VARCHAR(64) DEFAULT 'title_none',
-        active_name_color VARCHAR(64) DEFAULT 'name_default'
+        active_name_color VARCHAR(64) DEFAULT 'name_default',
+        active_mine_skin VARCHAR(64) DEFAULT 'mine_default'
     )`);
 
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS leaderboard (
@@ -191,8 +192,10 @@ class TxRejected extends Error {
         failed_flips INT DEFAULT 0, max_combo INT DEFAULT 0, grid_size INT DEFAULT 6,
         played_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         finish_key VARCHAR(64) NULL,
+        game_type VARCHAR(32) NULL,
         UNIQUE KEY idx_game_history_finish (finish_key),
-        INDEX idx_p1 (player1_id), INDEX idx_p2 (player2_id), INDEX idx_date (played_at DESC)
+        INDEX idx_p1 (player1_id), INDEX idx_p2 (player2_id), INDEX idx_date (played_at DESC),
+        INDEX idx_game_history_type (game_type)
     )`);
 
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS categories (
@@ -304,15 +307,33 @@ class TxRejected extends Error {
         session_hash CHAR(64) PRIMARY KEY,
         revoked_at BIGINT NOT NULL
     )`);
-    // История рейтинга: дельты Elo по матчам (графики, анти-фарм)
+    // История рейтинга: дельты Elo по матчам (графики, анти-фарм).
+    // game_type — какой игрой набрана дельта (NULL = «Память», чей Elo живёт
+    // в колонках users; у остальных игр — user_game_ratings)
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS rating_history (
         id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT NOT NULL, opponent_id INT NULL,
         delta INT NOT NULL, new_rating INT NOT NULL,
         result VARCHAR(10) NOT NULL,
         created_at BIGINT NOT NULL,
+        game_type VARCHAR(32) NULL,
         INDEX idx_rating_history_user_time (user_id, created_at),
         INDEX idx_rating_history_pair (user_id, opponent_id, created_at)
+    )`);
+    // Пер-игровые рейтинги (Elo на каждую игру, кроме «Памяти»: её рейтинг —
+    // колонки users.rating*, исторически). Строка создаётся при первом
+    // рейтинговом матче игры (INSERT IGNORE в ratingService).
+    dbWrapper.run(`CREATE TABLE IF NOT EXISTS user_game_ratings (
+        user_id INT NOT NULL,
+        game_type VARCHAR(32) NOT NULL,
+        rating INT DEFAULT 1500,
+        rating_games INT DEFAULT 0,
+        rating_win_streak INT DEFAULT 0,
+        rating_loss_streak INT DEFAULT 0,
+        peak_rating INT DEFAULT 1500,
+        updated_at BIGINT NULL,
+        PRIMARY KEY (user_id, game_type),
+        INDEX idx_ugr_game (game_type, rating DESC)
     )`);
     // Плановые сбросы рейтинга (запускаются админом, переживают рестарт)
     dbWrapper.run(`CREATE TABLE IF NOT EXISTS rating_resets (
@@ -342,7 +363,9 @@ class TxRejected extends Error {
     [
         ['server_info', ''], ['server_info_ts', '0'], ['registration_admin_lock', '1'], ['hint_limit', '3'],
         ['hint_cost_reveal_one', '30'], ['hint_cost_reveal_pair', '50'],
-        ['hint_cost_extra_turn', '40']
+        ['hint_cost_extra_turn', '40'],
+        // Подсказки «Сапёра-дуэли»: безопасная клетка / указать мину
+        ['hint_cost_ms_safe', '25'], ['hint_cost_ms_mine', '45']
     ].forEach(([key, value]) => dbWrapper.run(
         'INSERT IGNORE INTO server_settings (`key`, value) VALUES (?, ?)', [key, value]
     ));
@@ -373,6 +396,7 @@ class TxRejected extends Error {
         ['users', 'active_avatar_frame', "VARCHAR(64) DEFAULT 'frame_none'"],
         ['users', 'active_title', "VARCHAR(64) DEFAULT 'title_none'"],
         ['users', 'active_name_color', "VARCHAR(64) DEFAULT 'name_default'"],
+        ['users', 'active_mine_skin', "VARCHAR(64) DEFAULT 'mine_default'"],
         ['categories', 'image_url', 'VARCHAR(500)'],
         ['categories', 'repr_emoji', 'VARCHAR(20)'],
         ['user_categories', 'image_url', 'VARCHAR(500)'],
@@ -440,6 +464,12 @@ function populateDefaultShopItems(dbAdapter) {
         ['name_rose', 'name_color', 'Rose Pulse', 240, 'rare', '{"color":"#fb7185","name_ru":"Розовый импульс","name_en":"Rose Pulse","description_ru":"Мягкий розовый цвет имени.","description_en":"A soft rose color for your name."}'],
         ['name_amber', 'name_color', 'Amber Signal', 300, 'epic', '{"color":"#fbbf24","name_ru":"Янтарный сигнал","name_en":"Amber Signal","description_ru":"Янтарный акцент, заметный в чате и матче.","description_en":"An amber accent visible in chat and matches."}'],
         ['name_violet', 'name_color', 'Violet Line', 320, 'epic', '{"color":"#c084fc","name_ru":"Фиолетовая линия","name_en":"Violet Line","description_ru":"Фиолетовый цвет имени для профиля и игры.","description_en":"A violet name color for your profile and games."}'],
+        // mine_skin — символ захваченных мин в «Сапёре-дуэли»
+        ['mine_default',  'mine_skin', 'Classic Mine', 0,   'common',    '{"symbol":"💣","name_ru":"Классическая мина","name_en":"Classic Mine","description_ru":"Стандартная мина сапёра.","description_en":"The classic minesweeper charge."}'],
+        ['mine_dynamite', 'mine_skin', 'Динамит',      120, 'rare',      '{"symbol":"🧨","name_ru":"Динамит","name_en":"Dynamite","description_ru":"Тротиловая шашка вместо мины.","description_en":"A dynamite charge instead of a mine."}'],
+        ['mine_skull',    'mine_skin', 'Череп',        180, 'rare',      '{"symbol":"☠️","name_ru":"Череп","name_en":"Skull","description_ru":"Опасная находка в туннеле.","description_en":"A dangerous find in the tunnel."}'],
+        ['mine_alien',    'mine_skin', 'Пришелец',     250, 'epic',      '{"symbol":"👾","name_ru":"Пришелец","name_en":"Alien","description_ru":"Кто-то оставил инопланетный артефакт на путях.","description_en":"Someone left an alien artifact on the tracks."}'],
+        ['mine_ufo',      'mine_skin', 'НЛО',          300, 'epic',      '{"symbol":"🛸","name_ru":"НЛО","name_en":"UFO","description_ru":"Неопознанный объект под платформой.","description_en":"An unidentified object under the platform."}'],
     ];
 
     const stmt = 'INSERT IGNORE INTO shop_items (item_key, category, name, price_mc, rarity, preview_data) VALUES (?, ?, ?, ?, ?, ?)';
@@ -480,6 +510,7 @@ const REQUIRED_TABLES = [
     'announcement_claims',
     'rating_history',
     'rating_resets',
+    'user_game_ratings',
     'coin_awards'
 ];
 

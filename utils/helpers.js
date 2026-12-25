@@ -73,6 +73,9 @@ function cleanRoomData(room) {
         category: room.category,
         status: room.status,
         isPrivate: room.isPrivate || false,
+        // Тип игры (контракт docs/GAME_MODULE.md): клиент маршрутизирует
+        // игровой экран по нему; комнаты до внедрения — 'memory'
+        gameType: room.gameType || 'memory',
         gridSize: room.gridSize || 6,
         totalPairs: room.totalPairs || 18,
         players: room.players.map(p => ({
@@ -82,6 +85,7 @@ function cleanRoomData(room) {
             titleLabel: p.titleLabel  || null,
             titleColor: p.titleColor  || null,
             nameColor: p.nameColor    || null,
+            mineSymbol: p.mineSymbol || '💣',
         }))
     };
     if (room.categoryEmojis) data.categoryEmojis = room.categoryEmojis;

@@ -6,7 +6,8 @@ const { clearWsRateLimitTimer } = require('../middleware/wsRateLimit');
 const {
     handleCreateRoom, handleCreateBotRoom, handleJoinRoom, handleSpectateRoom,
     handleCardClick, handleDisconnect, handleRejoinRoom, handleLeaveRejoinableRoom,
-    handleAbandonGame, clearCooldownCleanup, handleUseHint, handleRematch
+    handleAbandonGame, clearCooldownCleanup, handleUseHint, handleRematch,
+    handleModuleInputs
 } = require('./gameHandlers');
 const { setupChatHandlers,
     invalidateChatState,
@@ -218,6 +219,8 @@ function initWebSocket(io) {
         handleAbandonGame(io, socket);
         handleCardClick(io, socket, throttleCardClick, processCardFlip);
         handleUseHint(io, socket);
+        // Декларативные inputGuards модулей (контракт §2): msClick 10/сек и т.д.
+        handleModuleInputs(io, socket);
         handleRematch(io, socket);
 
         socket.on('disconnect', () => {
